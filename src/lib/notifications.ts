@@ -46,7 +46,7 @@ async function ensureAndroidAlertChannel() {
       lightColor: '#FF231F7C',
       bypassDnd: true,
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-      sound: 'default',
+      sound: null,
       enableVibrate: true,
       showBadge: true,
     });
@@ -113,7 +113,7 @@ async function presentBannerNotification(params: {
       content: {
         title: params.title || 'LU Connect',
         body: params.body || 'New notification',
-        sound: 'default',
+        sound: null,
         categoryIdentifier: params.data?.tags?.includes('chat') ? 'message-reply' : undefined,
         data: params.data ?? {},
         ...(Platform.OS === 'android' ? { channelId: ANDROID_CHANNEL_ID } : {}),

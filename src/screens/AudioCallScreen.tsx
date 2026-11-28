@@ -29,6 +29,16 @@ export default function AudioCallScreen({ route, navigation }: any) {
     ).start();
   }, []);
 
+  useEffect(() => {
+    let start = async () => {
+      await AudioSession.startAudioSession();
+    };
+    start();
+    return () => {
+      AudioSession.stopAudioSession();
+    };
+  }, []);
+
   // 1. Create the call in DB if it's an outgoing call
   useEffect(() => {
     if (!isIncoming && !callId && me?.id && otherUser?.id) {
@@ -52,7 +62,8 @@ export default function AudioCallScreen({ route, navigation }: any) {
           tapLight();
         }
         else if (payload.new.status === 'declined' || payload.new.status === 'ended') {
-          handleEndCall(payload.new.status);
+          setCallStatus('ended');
+          if (navigation.canGoBack()) navigation.goBack();
         }
       }).subscribe();
     return () => { supabase.removeChannel(channel); };
@@ -97,20 +108,13 @@ export default function AudioCallScreen({ route, navigation }: any) {
   }, [callStatus, me, callId]);
 
 
-  // Fallback: if Supabase realtime drops the event, force connection after 5s
-  useEffect(() => {
-    if (callStatus === 'ringing') {
-      const timer = setTimeout(() => {
-        setCallStatus('active');
-      }, 5000);
-      return () => clearTimeout(timer);
-    }
-  }, [callStatus]);
 
   // 4. Handle end call
   const handleEndCall = async (finalStatus = 'ended') => {
     tapHeavy();
     setCallStatus('ended');
+    setLivekitToken(null); // Force unmount LiveKitRoom immediately
+    setLivekitUrl(null);
     if (callId) await supabase.from('active_calls').update({ status: finalStatus }).eq('id', callId);
     if (conversationId) {
       const callMsg = finalStatus === 'declined' ? 'Declined Call' : `Audio Call`;
