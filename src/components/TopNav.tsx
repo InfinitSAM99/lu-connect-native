@@ -5,7 +5,7 @@ import { useNavigation } from '@react-navigation/native';
 
 const NAV_ITEMS = [
   { id: 'Feed', icon: 'home-outline' },
-  { id: 'Connections', icon: 'people-outline' },
+  { id: 'Followers',   icon: 'people-outline' },
   { id: 'Messages', icon: 'chatbubble-outline' },
   { id: 'Notifications', icon: 'notifications-outline' },
   { id: 'Video', icon: 'play-circle-outline' },

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Image, ActivityIndicator, Alert, Modal, Dimensions, Animated, Pressable } from 'react-native';
+import { Share, View, Text, TouchableOpacity, StyleSheet, ScrollView, Image, ActivityIndicator, Alert, Modal, Dimensions, Animated, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import VerifiedBadge from '../components/VerifiedBadge';
 import * as ImagePicker from 'expo-image-picker';
@@ -57,11 +57,10 @@ function RightDrawer({ open, onClose, children }: any) {
 }
 
 async function loadProfileData(profileId: string) {
-  const [profileRes, postsRes, reelsRes, connectionsRes, followersRes, followingRes, likesRes, winsRes] = await Promise.all([
+  const [profileRes, postsRes, reelsRes, followersRes, followingRes, likesRes, winsRes] = await Promise.all([
     supabase.from('profiles').select('*, roles(name)').eq('id', profileId).single(),
     supabase.from('posts').select('*, post_media(*)').eq('author_id', profileId).eq('is_deleted', false).eq('is_anonymous', false).order('created_at', { ascending: false }).limit(20),
     supabase.from('reels').select('*').eq('user_id', profileId).order('created_at', { ascending: false }).limit(20),
-    supabase.from('connections').select('*', { count: 'exact', head: true }).or(`and(requester_id.eq.${profileId},status.eq.accepted),and(receiver_id.eq.${profileId},status.eq.accepted)`),
     supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', profileId),
     supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', profileId),
     supabase.from('leaderboard_view').select('likes').eq('id', profileId).maybeSingle(),
@@ -74,7 +73,6 @@ async function loadProfileData(profileId: string) {
     posts: postsRes.data || [],
     reels: reelsRes.data || [],
     counts: {
-      connections: connectionsRes.count || 0,
       realFollowers: followersRes.count || 0,
       following: followingRes.count || 0,
       totalLikes: likesRes.data?.likes || 0,
@@ -94,8 +92,12 @@ export default function ProfileScreen({ route, navigation }: any) {
   const [viewerTarget, setViewerTarget] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<'posts' | 'reels'>('posts');
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
+  const [myShareLink, setMyShareLink] = useState<string | null>(null);
 
   const isMe = me?.id === targetId;
+  // You can only see content if it's YOUR profile, OR you are an ACCEPTED follower
+  const isFollowing = following && followStatus === 'accepted';
+  const canSeeContent = isMe || isFollowing;
   const queryKey = ['profile', targetId];
 
   const profileQuery = useQuery({
@@ -107,7 +109,7 @@ export default function ProfileScreen({ route, navigation }: any) {
 
   const profile = profileQuery.data?.profile || null;
   const reels = profileQuery.data?.reels || [];
-  const counts = profileQuery.data?.counts || { connections: 0, realFollowers: 0, following: 0, totalLikes: 0, wins: [] };
+  const counts = profileQuery.data?.counts || { realFollowers: 0, following: 0, totalLikes: 0, wins: [] };
   const loading = profileQuery.isLoading;
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey });
@@ -140,42 +142,80 @@ export default function ProfileScreen({ route, navigation }: any) {
   };
 
   const [following, setFollowing] = React.useState(false);
-  const [connected, setConnected] = React.useState(false);
-  const [connectLoading, setConnectLoading] = React.useState(false);
+  const [followStatus, setFollowStatus] = React.useState<'none' | 'pending' | 'accepted'>('none');
+  const [followLoading, setFollowLoading] = React.useState(false);
+
+  React.useEffect(() => {
+    if (isMe && profile?.id) {
+      supabase.rpc('create_short_link', { p_type: 'profile', p_content_id: profile.id })
+        .then(({ data }) => {
+          if (data) setMyShareLink(`https://lu-connect-website-sigma.vercel.app/p/${data}`);
+        });
+    }
+  }, [isMe, profile?.id]);
 
   React.useEffect(() => {
     if (!me?.id || !profile?.id || me.id === profile.id) return;
     (async () => {
-      const [followRes, connectRes] = await Promise.all([
-        supabase.from('follows').select('id').eq('follower_id', me.id).eq('following_id', profile.id).maybeSingle(),
-        supabase.from('connections').select('id, status').or(`and(requester_id.eq.${me.id},receiver_id.eq.${profile.id}),and(requester_id.eq.${profile.id},receiver_id.eq.${me.id})`).maybeSingle(),
-      ]);
-      setFollowing(!!followRes.data);
-      setConnected(!!connectRes.data);
+      const followRes = await supabase.from('follows').select('id, status').eq('follower_id', me.id).eq('following_id', profile.id).maybeSingle();
+      if (followRes.data) {
+        setFollowing(true);
+        setFollowStatus(followRes.data.status as any);
+      } else {
+        setFollowing(false);
+        setFollowStatus('none');
+      }
     })();
   }, [me?.id, profile?.id]);
 
   const openConversation = async () => {
-    if (!me?.id || !profile?.id || connectLoading) return;
-    setConnectLoading(true);
+    if (!me?.id || !profile?.id || followLoading) return;
+    setFollowLoading(true);
     try {
       const { data: convId, error } = await supabase.rpc('create_dm', { other_user_id: profile.id });
       if (error) throw error;
       navigation.navigate('Conversation', { id: convId });
     } catch (e: any) { Alert.alert('Error', e.message); }
-    finally { setConnectLoading(false); }
+    finally { setFollowLoading(false); }
   };
 
   const toggleFollow = async () => {
-    if (!me?.id || !profile?.id || connectLoading) return;
-    setConnectLoading(true);
+    if (!me?.id || !profile?.id || followLoading) return;
+    setFollowLoading(true);
     try {
-      if (following) await supabase.from('follows').delete().eq('follower_id', me.id).eq('following_id', profile.id);
-      else await supabase.from('follows').insert({ follower_id: me.id, following_id: profile.id });
-      setFollowing(!following);
+      if (following) {
+        await supabase.from('follows').delete().eq('follower_id', me.id).eq('following_id', profile.id);
+        setFollowing(false);
+        setFollowStatus('none');
+      } else {
+        const { data, error } = await supabase.rpc('follow_user', { target_user_id: profile.id });
+        if (error) throw error;
+        setFollowing(true);
+        setFollowStatus(data as any);
+      }
       invalidate();
     } catch (e: any) { Alert.alert('Error', e.message); }
-    finally { setConnectLoading(false); }
+    finally { setFollowLoading(false); }
+  };
+
+  
+  const shareProfile = async () => {
+    if (!profile) return;
+    
+    const { data: code, error } = await supabase.rpc('create_short_link', { p_type: 'profile', p_content_id: profile.id });
+    
+    if (error) {
+      if (error.message.includes('Link sharing is disabled')) {
+        Alert.alert('Sharing Disabled', 'This user has turned off link sharing.');
+      } else {
+        Alert.alert('Error', error.message);
+      }
+      return;
+    }
+
+    if (code) {
+      Share.share({ message: `Check out ${profile.full_name} on LU Connect! https://lu-connect-website-sigma.vercel.app/p/${code}` });
+    }
   };
 
   const executeDelete = async () => {
@@ -191,7 +231,9 @@ export default function ProfileScreen({ route, navigation }: any) {
   if (loading) return <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color="#ef4444" /></View>;
   if (!profile) return <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#fff' }}>Profile not found</Text></View>;
 
-  const avatarUrl = profile.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${profile.full_name}`;
+  // Respect the hide_profile_pic toggle directly
+  const canSeeAvatar = isMe || !profile.hide_profile_pic;
+  const avatarUrl = canSeeAvatar ? (profile.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${profile.full_name}`) : null;
   const totalFollowers = (counts.realFollowers || 0) + (profile.displayed_follower_count || 0);
   const details = [
     profile.faculty && { icon: 'school-outline', label: 'Faculty', value: profile.faculty },
@@ -207,10 +249,13 @@ export default function ProfileScreen({ route, navigation }: any) {
     <View style={{ flex: 1, backgroundColor: '#000' }}>
       <ScrollView contentContainerStyle={{ paddingBottom: 120 + insets.bottom }}>
         <View style={styles.coverContainer}>
-          <TouchableOpacity activeOpacity={1} onPress={() => { if (profile.cover_url) setViewerTarget('cover'); else if (isMe) pickAndUpload('cover'); }}>
-            {profile.cover_url ? <Image source={{ uri: profile.cover_url }} style={styles.coverImage} /> : (
+          <TouchableOpacity activeOpacity={1} onPress={() => { if (profile.cover_url && canSeeAvatar) setViewerTarget('cover'); else if (isMe) pickAndUpload('cover'); }}>
+            {(profile.cover_url && canSeeAvatar) ? (
+              <Image source={{ uri: profile.cover_url }} style={styles.coverImage} />
+            ) : (
               <View style={[styles.coverImage, { backgroundColor: '#0a0a0a', alignItems: 'center', justifyContent: 'center' }]}>
-                {isMe && <View style={{ alignItems: 'center', gap: 6 }}><Ionicons name="camera" size={28} color="#6d7382" /><Text style={{ color: '#6d7382', fontSize: 12, fontWeight: '600' }}>Tap to add cover</Text></View>}
+                {isMe && !profile.cover_url && <View style={{ alignItems: 'center', gap: 6 }}><Ionicons name="camera" size={28} color="#6d7382" /><Text style={{ color: '#6d7382', fontSize: 12, fontWeight: '600' }}>Tap to add cover</Text></View>}
+                {!isMe && !canSeeAvatar && <Ionicons name="lock-closed" size={32} color="#1f1f1f" />}
               </View>
             )}
           </TouchableOpacity>
@@ -219,7 +264,13 @@ export default function ProfileScreen({ route, navigation }: any) {
 
         <View style={styles.avatarSection}>
           <TouchableOpacity onPress={() => setViewerTarget('avatar')}>
-            <PremiumAvatar avatarUrl={avatarUrl} fullName={profile.full_name} tier={profile.subscription_tier || 'free'} size={110} />
+            {avatarUrl ? (
+              <PremiumAvatar avatarUrl={avatarUrl} fullName={profile.full_name} tier={profile.subscription_tier || 'free'} size={110} />
+            ) : (
+              <View style={{ width: 110, height: 110, borderRadius: 55, backgroundColor: '#1f1f1f', alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#3f3f46' }}>
+                <Text style={{ color: '#fff', fontSize: 40, fontWeight: 'bold' }}>{profile.full_name?.[0] || 'U'}</Text>
+              </View>
+            )}
           </TouchableOpacity>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 14, gap: 6 }}>
             <Text style={styles.name}>{profile.full_name}</Text>
@@ -233,16 +284,25 @@ export default function ProfileScreen({ route, navigation }: any) {
           </View>
 
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 16, paddingRight: 40 }}>
-            <View style={{ alignItems: 'center' }}><Text style={{ color: '#fff', fontSize: 22, fontWeight: '900' }}>{counts.following}</Text><Text style={{ color: '#a1a1aa', fontSize: 13, fontWeight: '600', marginTop: 2 }}>Following</Text></View>
-            <View style={{ alignItems: 'center' }}><Text style={{ color: '#fff', fontSize: 22, fontWeight: '900' }}>{totalFollowers}</Text><Text style={{ color: '#a1a1aa', fontSize: 13, fontWeight: '600', marginTop: 2 }}>Followers</Text></View>
+            <TouchableOpacity style={{ alignItems: 'center' }} onPress={() => navigation.navigate('Followers', { userId: profile.id, initialTab: 'following' })}>
+              <Text style={{ color: '#fff', fontSize: 22, fontWeight: '900' }}>{counts.following}</Text>
+              <Text style={{ color: '#a1a1aa', fontSize: 13, fontWeight: '600', marginTop: 2 }}>Following</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={{ alignItems: 'center' }} onPress={() => navigation.navigate('Followers', { userId: profile.id, initialTab: 'followers' })}>
+              <Text style={{ color: '#fff', fontSize: 22, fontWeight: '900' }}>{totalFollowers}</Text>
+              <Text style={{ color: '#a1a1aa', fontSize: 13, fontWeight: '600', marginTop: 2 }}>Followers</Text>
+            </TouchableOpacity>
             <View style={{ alignItems: 'center' }}><Text style={{ color: '#fff', fontSize: 22, fontWeight: '900' }}>{formatViews(counts.totalLikes)}</Text><Text style={{ color: '#a1a1aa', fontSize: 13, fontWeight: '600', marginTop: 2 }}>Likes</Text></View>
           </View>
 
           {!isMe && (
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 16 }}>
-              <TouchableOpacity style={[styles.pillPrimary, following && { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#ef4444' }]} onPress={toggleFollow}><Text style={[styles.pillPrimaryText, following && { color: '#ef4444' }]}>{following ? 'Following' : 'Follow'}</Text></TouchableOpacity>
-              <TouchableOpacity style={[styles.pillGhost, connected && { backgroundColor: '#141414', borderColor: '#6d7382' }]} onPress={() => Alert.alert('Connect', 'Connect logic')}><Text style={[styles.pillGhostText, connected && { color: '#6d7382' }]}>{connectLoading ? 'Sending...' : connected ? 'Requested' : 'Connect'}</Text></TouchableOpacity>
-              <TouchableOpacity style={[styles.pillGhost, { backgroundColor: '#141414', borderColor: '#1f1f1f' }]} onPress={openConversation} disabled={connectLoading}><Text style={[styles.pillGhostText, { color: '#fff' }]}>Message</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.pillPrimary, following && { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#ef4444' }]} onPress={toggleFollow}>
+                <Text style={[styles.pillPrimaryText, following && { color: '#ef4444' }]}>
+                  {followLoading ? '...' : followStatus === 'pending' ? 'Requested' : followStatus === 'accepted' ? 'Following' : 'Follow'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.pillGhost, { backgroundColor: '#141414', borderColor: '#1f1f1f' }]} onPress={openConversation} disabled={followLoading}><Text style={[styles.pillGhostText, { color: '#fff' }]}>Message</Text></TouchableOpacity>
             </View>
           )}
 
@@ -256,7 +316,25 @@ export default function ProfileScreen({ route, navigation }: any) {
           <TouchableOpacity style={[{ flex: 1, alignItems: 'center', paddingVertical: 14 }, activeTab === 'reels' && { borderBottomWidth: 2, borderBottomColor: '#ef4444' }]} onPress={() => setActiveTab('reels')}><Text style={{ color: activeTab === 'reels' ? '#fff' : '#6d7382', fontSize: 14, fontWeight: '700' }}>Reels ({reels.length})</Text></TouchableOpacity>
         </View>
 
-        {activeTab === 'posts' && (profileQuery.data?.posts?.length || 0) > 0 && (
+        {activeTab === 'posts' && !isMe && profile.hide_posts && (
+          <View style={styles.lockedContainer}>
+            <Ionicons name="lock-closed" size={48} color="#6d7382" />
+            <Text style={styles.lockedTitle}>Account is Locked</Text>
+            <Text style={styles.lockedDesc}>Follow this account to see their posts.</Text>
+            {(!profile.is_private && profile.hide_posts) && (
+              <TouchableOpacity style={[styles.pillPrimary, { marginTop: 20 }]} onPress={toggleFollow}>
+                <Text style={styles.pillPrimaryText}>{following ? 'Requested' : 'Follow'}</Text>
+              </TouchableOpacity>
+            )}
+            {profile.is_private && !following && (
+              <TouchableOpacity style={[styles.pillPrimary, { marginTop: 20 }]} onPress={toggleFollow}>
+                <Text style={styles.pillPrimaryText}>{followStatus === 'pending' ? 'Requested' : 'Follow'}</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {activeTab === 'posts' && (isMe || !profile.hide_posts) && (profileQuery.data?.posts?.length || 0) > 0 && (
           <View style={styles.grid}>
             {profileQuery.data!.posts.map((p: any) => (
               <TouchableOpacity key={p.id} style={styles.gridCell} onPress={() => navigation.navigate('PostDetail', { id: p.id })} onLongPress={() => isMe && setDeleteTarget({ type: 'post', id: p.id })}>
@@ -266,7 +344,15 @@ export default function ProfileScreen({ route, navigation }: any) {
           </View>
         )}
 
-        {activeTab === 'reels' && reels.length > 0 && (
+        {activeTab === 'reels' && !isMe && profile.hide_reels && (
+          <View style={styles.lockedContainer}>
+            <Ionicons name="lock-closed" size={48} color="#6d7382" />
+            <Text style={styles.lockedTitle}>Account is Locked</Text>
+            <Text style={styles.lockedDesc}>Follow this account to see their reels.</Text>
+          </View>
+        )}
+
+        {activeTab === 'reels' && (isMe || !profile.hide_reels) && reels.length > 0 && (
           <View style={styles.grid}>
             {reels.map((r: any) => (
               <TouchableOpacity key={r.id} style={styles.reelCell} onPress={() => navigation.navigate('Video')} onLongPress={() => isMe && setDeleteTarget({ type: 'reel', id: r.id })}>
@@ -297,6 +383,31 @@ export default function ProfileScreen({ route, navigation }: any) {
           <View style={{ alignItems: 'center', paddingVertical: 10, marginBottom: 10 }}>
             <UserQRCode userId={profile.id} fullName={profile.full_name} avatarUrl={avatarUrl} />
           </View>
+
+          {isMe && myShareLink && (
+            <View style={{ paddingHorizontal: 20, marginBottom: 20 }}>
+              <Text style={styles.sectionHeader}>MY SHARE LINK</Text>
+              <TouchableOpacity 
+                style={{ backgroundColor: '#1f1f1f', padding: 16, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
+                onPress={() => {
+                  Share.share({ message: `Check out my profile on LU Connect! ${myShareLink}` });
+                }}
+              >
+                <Text style={{ color: '#ef4444', fontSize: 14, fontWeight: '600' }} numberOfLines={1}>{myShareLink}</Text>
+                <Ionicons name="copy-outline" size={20} color="#fff" />
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {!isMe && (
+            <TouchableOpacity 
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#1f1f1f', marginHorizontal: 20, marginBottom: 20, paddingVertical: 14, borderRadius: 12, gap: 8 }} 
+              onPress={shareProfile}
+            >
+              <Ionicons name="share-outline" size={20} color="#fff" />
+              <Text style={{ color: '#fff', fontSize: 15, fontWeight: '600' }}>Share Profile Link</Text>
+            </TouchableOpacity>
+          )}
           <Text style={styles.sectionHeader}>Details</Text>
           <View style={{ paddingHorizontal: 20 }}>
             {details.map((d: any, i: number) => (
@@ -354,6 +465,9 @@ const styles = StyleSheet.create({
   moreBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, paddingVertical: 4 },
   sectionHeader: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8, fontSize: 13, color: '#6d7382', fontWeight: '500' },
   infoRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14 },
+  lockedContainer: { alignItems: 'center', justifyContent: 'center', paddingVertical: 60, paddingHorizontal: 32 },
+  lockedTitle: { color: '#fff', fontSize: 20, fontWeight: '700', marginTop: 16 },
+  lockedDesc: { color: '#6d7382', fontSize: 14, textAlign: 'center', marginTop: 8, lineHeight: 20 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: GRID_GAP, paddingTop: GRID_GAP, gap: GRID_GAP },
   gridCell: { width: CELL_SIZE, height: CELL_SIZE, borderRadius: 4, overflow: 'hidden' },
   gridImage: { width: '100%', height: '100%', borderRadius: 4 },

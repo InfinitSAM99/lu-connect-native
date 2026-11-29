@@ -47,21 +47,19 @@ async function fetchFeedData(myId: string, universityId?: string | null) {
     postsQuery = postsQuery.eq('university_id', universityId);
   }
 
-  const [postsRes, friendsRes, boostsRes] = await Promise.all([
+  const [postsRes, followsRes, boostsRes] = await Promise.all([
     postsQuery,
     supabase
-      .from('connections')
-      .select('requester_id, receiver_id')
+      .from('follows')
+      .select('follower_id, following_id')
       .eq('status', 'accepted')
-      .or(`requester_id.eq.${myId},receiver_id.eq.${myId}`),
+      .eq('follower_id', myId),
     supabase.from('boosts').select('post_id, expires_at').eq('status', 'active'),
   ]);
 
   const friendIds = new Set<string>(
-    (friendsRes.data || [])
-      .map((c: any) =>
-        c.requester_id === myId ? c.receiver_id : c.requester_id
-      )
+    (followsRes.data || [])
+      .map((f: any) => f.following_id)
       .filter(Boolean)
   );
 

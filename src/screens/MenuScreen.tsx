@@ -11,7 +11,7 @@ const SECTIONS = [
   {
     title: 'Social',
     items: [
-      { id: 'Connections', label: 'Connections', icon: 'people', color: '#3b82f6', desc: 'See your friends & network' },
+      { id: 'Followers',   label: 'Followers',   icon: 'people', color: '#3b82f6', desc: 'Your followers and following' },
       { id: 'Messages', label: 'Messages', icon: 'chatbubbles', color: '#22c55e', desc: 'Your private conversations' },
       { id: 'Events', label: 'Events', icon: 'calendar', color: '#f59e0b', desc: 'Campus happenings' },
       { id: 'Groups', label: 'Groups', icon: 'people-circle', color: '#8b5cf6', desc: 'Communities & societies' },

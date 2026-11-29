@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, Image, Dimensions } from 'react-native';
+import { Share,  View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, Image, Dimensions  } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -36,7 +36,28 @@ async function loadPost(postId: string, myId: string) {
   };
 }
 
-export default function PostDetailScreen({ route, navigation }: any) {
+export default function PostDetailScreen({
+  
+ route, navigation }: any) {
+  const sharePost = async () => {
+    if (!post) return;
+    
+    const { data: code, error } = await supabase.rpc('create_short_link', { p_type: 'post', p_content_id: post.id });
+    
+    if (error) {
+      if (error.message.includes('Link sharing is disabled')) {
+        Alert.alert('Sharing Disabled', 'This user has turned off link sharing.');
+      } else {
+        Alert.alert('Error', error.message);
+      }
+      return;
+    }
+
+    if (code) {
+      Share.share({ message: `Check out this post on LU Connect! https://lu-connect-website-sigma.vercel.app/p/${code}` });
+    }
+  };
+
   const { id } = route.params;
   const { profile } = useAuth();
   const queryClient = useQueryClient();
@@ -54,6 +75,13 @@ export default function PostDetailScreen({ route, navigation }: any) {
   if (postQuery.isLoading) {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
+      <TouchableOpacity 
+        style={{ position: 'absolute', top: 50, right: 20, zIndex: 999, backgroundColor: 'rgba(0,0,0,0.5)', padding: 10, borderRadius: 20 }}
+        onPress={sharePost}
+      >
+        <Ionicons name="share-outline" size={24} color="#fff" />
+      </TouchableOpacity>
+
         <ActivityIndicator color="#ef4444" size="large" style={{ marginTop: 50 }} />
       </View>
     );

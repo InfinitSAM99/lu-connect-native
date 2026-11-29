@@ -1,4 +1,4 @@
-const RENDER_URL = process.env.EXPO_PUBLIC_RENDER_URL || 'https://lu-connect-backend-ink3.onrender.com';
+const RENDER_URL = process.env.EXPO_PUBLIC_RENDER_URL || 'https://lu-connect-push.onrender.com';
 
 export const api = {
   getTestDb: async () => {

@@ -19,7 +19,7 @@ const BASE_NAV_ITEMS = [
   { to: 'Notifications', label: 'Notifications', icon: 'notifications' },
   { to: 'Video',         label: 'Video',         icon: 'videocam' },
   { to: 'Messages',      label: 'Chats',         icon: 'chatbubbles' },
-  { to: 'Connections',   label: 'Network',       icon: 'people-circle' },
+  { to: 'Followers',     label: 'Followers',     icon: 'people-circle' },
   { to: 'Menu',          label: 'Menu',          icon: 'menu' },
   { to: 'Feed',          label: 'Home',          icon: 'home' },
 ];

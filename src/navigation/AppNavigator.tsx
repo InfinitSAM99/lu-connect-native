@@ -60,7 +60,6 @@ import SecurityQuestionsScreen from '../screens/SecurityQuestionsScreen';
 
 import MenuScreen from '../screens/MenuScreen';
 import ConnectionsScreen from '../screens/ConnectionsScreen';
-import FriendsScreen from '../screens/FriendsScreen';
 import SavedScreen from '../screens/SavedScreen';
 import AIAssistantScreen from '../screens/AIAssistantScreen';
 import EventsScreen from '../screens/EventsScreen';
@@ -315,8 +314,7 @@ export default function AppNavigator() {
             <Stack.Screen name="Menu" component={withLayout(MenuScreen)} />
             
             {/* Student Features */}
-            <Stack.Screen name="Connections" component={withLayout(ConnectionsScreen)} />
-            <Stack.Screen name="Friends" component={withLayout(FriendsScreen)} />
+            <Stack.Screen name="Followers" component={withLayout(ConnectionsScreen)} />
             <Stack.Screen name="Saved" component={withLayout(SavedScreen)} />
             <Stack.Screen name="AIAssistant" component={withLayout(AIAssistantScreen)} />
             <Stack.Screen name="Events" component={withLayout(EventsScreen)} />

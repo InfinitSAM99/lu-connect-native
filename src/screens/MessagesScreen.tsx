@@ -116,17 +116,19 @@ export default function MessagesScreen({ navigation }: any) {
 
   useEffect(() => {
     if (!myId) return;
-    supabase.from('connections')
-      .select('receiver_id, requester_id')
-      .eq('status', 'accepted')
-      .or(`requester_id.eq.${myId},receiver_id.eq.${myId}`)
-      .then(async ({ data }) => {
-        if (!data) return;
-        const friendIds = data.map((c: any) => c.requester_id === myId ? c.receiver_id : c.requester_id);
-        if (friendIds.length === 0) return;
-        const { data: profiles } = await supabase.from('profiles').select('id, full_name, avatar_url').in('id', friendIds);
-        setFriends(profiles || []);
-      });
+    (async () => {
+      const [followingRes, followersRes] = await Promise.all([
+        supabase.from('follows').select('following_id').eq('follower_id', myId).eq('status', 'accepted'),
+        supabase.from('follows').select('follower_id').eq('following_id', myId).eq('status', 'accepted'),
+      ]);
+      const followingSet = new Set((followingRes.data || []).map((f: any) => f.following_id));
+      const mutualIds = (followersRes.data || [])
+        .map((f: any) => f.follower_id)
+        .filter((id: string) => followingSet.has(id));
+      if (mutualIds.length === 0) { setFriends([]); return; }
+      const { data: profiles } = await supabase.from('profiles').select('id, full_name, avatar_url').in('id', mutualIds);
+      setFriends(profiles || []);
+    })();
   }, [myId]);
 
   const convsQuery = useQuery({

@@ -20,7 +20,7 @@ import FastButton from '../components/FastButton';
 import TopNav from '../components/TopNav';
 import UpdatePill from '../components/UpdatePill';
 
-const PAGE_SIZE = 20; // Increased from 15
+const PAGE_SIZE = 20;
 
 async function enrichPosts(rows: any[], myId: string) {
   if (!Array.isArray(rows) || rows.length === 0) return [];
@@ -28,7 +28,7 @@ async function enrichPosts(rows: any[], myId: string) {
   const authorIds = [...new Set(rows.map((p) => p.author_id).filter(Boolean))];
 
   const [authorsRes, mediaRes, reactionsRes, commentsRes, savedRes] = await Promise.all([
-    authorIds.length > 0 ? supabase.from('profiles').select('id, full_name, avatar_url, is_verified, is_broadcast_only, is_bot, residence, university_id').in('id', authorIds) : Promise.resolve({ data: [] }),
+    authorIds.length > 0 ? supabase.from('profiles').select('id, full_name, avatar_url, is_verified, is_broadcast_only, is_bot, residence, university_id, is_private, hide_posts').in('id', authorIds) : Promise.resolve({ data: [] }),
     supabase.from('post_media').select('id, post_id, media_url, sort_order').in('post_id', postIds).order('sort_order'),
     supabase.from('reactions').select('id, post_id, user_id, reaction_type').in('post_id', postIds),
     supabase.from('comments').select('post_id').in('post_id', postIds).eq('is_deleted', false),
@@ -91,9 +91,9 @@ async function fetchFeedData(myId: string, universityId: string | 'all' | 'mine'
     postsQuery = postsQuery.eq('university_id', universityId);
   }
 
-  const [postsRes, connectionsRes, boostsRes, hiddenRes, blockedRes] = await Promise.all([
+  const [postsRes, followsRes, boostsRes, hiddenRes, blockedRes] = await Promise.all([
     postsQuery,
-    supabase.from('connections').select('requester_id, receiver_id').eq('status', 'accepted').or(`requester_id.eq.${myId},receiver_id.eq.${myId}`),
+    supabase.from('follows').select('follower_id, following_id').eq('status', 'accepted').eq('follower_id', myId),
     supabase.from('boosts').select('post_id, expires_at').eq('status', 'active'),
     supabase.from('hidden_posts').select('post_id').eq('user_id', myId),
     supabase.from('blocked_users').select('blocked_id').eq('blocker_id', myId),
@@ -103,14 +103,26 @@ async function fetchFeedData(myId: string, universityId: string | 'all' | 'mine'
   const blockedIds = new Set((blockedRes.data || []).map((b: any) => b.blocked_id));
 
   let rawPosts = Array.isArray(postsRes.data)
-    ? postsRes.data.filter((p: any) => !hiddenIds.has(p.id) && !blockedIds.has(p.author_id))
+    ? postsRes.data.filter((p: any) => {
+        if (hiddenIds.has(p.id)) return false;
+        if (blockedIds.has(p.author_id)) return false;
+        return true;
+      })
     : [];
 
-  const friendIds = new Set((connectionsRes.data || []).map((c: any) => c.requester_id === myId ? c.receiver_id : c.requester_id));
+  const friendIds = new Set((followsRes.data || []).map((f: any) => f.following_id));
   const now = Date.now();
   const boostedIds = new Set((boostsRes.data || []).filter((b: any) => !b.expires_at || new Date(b.expires_at).getTime() > now).map((b: any) => b.post_id));
 
-  const enriched = await enrichPosts(rawPosts, myId);
+  let enriched = await enrichPosts(rawPosts, myId);
+
+  // Filter out private posts from people we don't follow
+  enriched = enriched.filter((p: any) => {
+    if (p.author_id === myId) return true; // My own post
+    if (friendIds.has(p.author_id)) return true; // I follow them
+    if (p.profiles?.hide_posts) return false; // User chose to hide posts
+    return true; // Public post
+  });
 
   const scoredPosts = enriched.map((p: any) => {
     let score = 0;
@@ -127,7 +139,6 @@ async function fetchFeedData(myId: string, universityId: string | 'all' | 'mine'
     return { ...p, _score: score };
   });
 
-  // Only sort by score for the FIRST page to mix things up
   if (!pageParam) {
     scoredPosts.sort((a: any, b: any) => b._score - a._score);
   }
@@ -166,7 +177,7 @@ export default function FeedScreen({ navigation, route }: any) {
       }
     }
   }, [profile]);
-  
+
   const queryClient = useQueryClient();
   const flashListRef = useRef<any>(null);
   const insets = useSafeAreaInsets();
@@ -213,23 +224,23 @@ export default function FeedScreen({ navigation, route }: any) {
     if (route?.params?.highlightPostId && posts.length > 0) {
       const targetId = route.params.highlightPostId;
       const index = posts.findIndex((p: any) => p.id === targetId);
-      
+
       if (index !== -1) {
         setTimeout(() => {
           try {
-            flashListRef.current?.scrollToIndex({ 
-              index, 
-              animated: true, 
-              viewPosition: 0.5 
+            flashListRef.current?.scrollToIndex({
+              index,
+              animated: true,
+              viewPosition: 0.5
             });
           } catch (e) {
             console.log('Scroll failed', e);
           }
-        }, 800); // Increased delay to ensure FlashList is ready
+        }, 800);
       } else {
         console.log('Post not found in current feed. It might be on an older page.');
       }
-      
+
       navigation.setParams({ highlightPostId: undefined });
     }
   }, [route?.params?.highlightPostId, posts]);
@@ -240,7 +251,6 @@ export default function FeedScreen({ navigation, route }: any) {
     return () => { showSub.remove(); hideSub.remove(); };
   }, []);
 
-  // 🔥 INFINITE QUERY IMPLEMENTATION
   const feedQuery = useInfiniteQuery({
     queryKey: ['feed', myId, filterUniversity],
     enabled: !!myId,
@@ -269,9 +279,9 @@ export default function FeedScreen({ navigation, route }: any) {
     enabled: !!myId,
     staleTime: 60000,
     queryFn: async () => {
-      const { data: conns } = await supabase.from('connections').select('requester_id, receiver_id').or(`requester_id.eq.${myId},receiver_id.eq.${myId}`);
+      const { data: follows } = await supabase.from('follows').select('follower_id, following_id').eq('follower_id', myId);
       const excludeIds = new Set<string>([myId!]);
-      (conns || []).forEach((c: any) => { excludeIds.add(c.requester_id); excludeIds.add(c.receiver_id); });
+      (follows || []).forEach((f: any) => { excludeIds.add(f.following_id); });
       const { data } = await supabase.from('profiles').select('id, full_name, avatar_url, course, university_name, is_verified').eq('is_bot', false).eq('approval_status', 'approved').neq('id', myId).limit(30);
       return (data || []).filter((p: any) => !excludeIds.has(p.id)).slice(0, 8);
     },
@@ -282,14 +292,13 @@ export default function FeedScreen({ navigation, route }: any) {
 
   useFocusEffect(React.useCallback(() => { if (myId && !feedQuery.data) feedQuery.refetch(); }, [myId, feedQuery.data]));
 
-  // Flatten the paginated data
   const allPosts = feedQuery.data?.pages.flat() || [];
   const stickyPost = stickyPostId ? allPosts.find((p: any) => p.id === stickyPostId) : null;
   const otherPosts = stickyPostId ? allPosts.filter((p: any) => p.id !== stickyPostId) : allPosts;
   const posts = stickyPost ? [stickyPost, ...otherPosts] : otherPosts;
 
   const isLoading = feedQuery.isLoading && posts.length === 0;
-  
+
   useEffect(() => {
     useLoader.getState().setLoading(feedQuery.isLoading && posts.length === 0);
   }, [feedQuery.isFetching]);
@@ -432,7 +441,6 @@ export default function FeedScreen({ navigation, route }: any) {
       </View>
 
       {navType === 'top' && <View style={{ paddingTop: route?.params?.updateInfo?.visible ? insets.top : 0 }}><TopNav activeRoute="Feed" /></View>}
-      {/* Floating Update Pill */}
       {route?.params?.updateInfo?.visible && (
         <UpdatePill version={route.params.updateInfo.version} url={route.params.updateInfo.url} />
       )}
@@ -511,8 +519,8 @@ export default function FeedScreen({ navigation, route }: any) {
                 {showPeople && (
                   <View style={{ paddingVertical: 12, borderTopWidth: 1, borderBottomWidth: 1, borderColor: '#1f1f1f', marginVertical: 8 }}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, marginBottom: 10 }}>
-                      <Text style={{ color: '#fff', fontSize: 16, fontWeight: '700' }}>People to Connect</Text>
-                      <TouchableOpacity onPress={() => navigation.navigate('Connections')}>
+                      <Text style={{ color: '#fff', fontSize: 16, fontWeight: '700' }}>People to Follow</Text>
+                      <TouchableOpacity onPress={() => navigation.navigate('Followers')}>
                         <Text style={{ color: '#ef4444', fontSize: 13, fontWeight: '600' }}>See All</Text>
                       </TouchableOpacity>
                     </View>
@@ -523,7 +531,7 @@ export default function FeedScreen({ navigation, route }: any) {
                           <View style={{ padding: 10, alignItems: 'center' }}>
                             <Text style={{ color: '#fff', fontSize: 13, fontWeight: '600' }} numberOfLines={1}>{person.full_name}</Text>
                             <TouchableOpacity onPress={() => navigation.navigate('Profile', { id: person.id })} style={{ backgroundColor: '#ef4444', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 12, marginTop: 8, width: '100%', alignItems: 'center' }}>
-                              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }}>Connect</Text>
+                              <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }}>Follow</Text>
                             </TouchableOpacity>
                           </View>
                         </View>
@@ -582,7 +590,7 @@ export default function FeedScreen({ navigation, route }: any) {
               <SkeletonPost />
             </View>
           ) : !feedQuery.hasNextPage && posts.length > 0 ? (
-            <View style={{ height: 60 }} /> /* Clean blank space instead of the text */
+            <View style={{ height: 60 }} />
           ) : null}
         />
       )}
