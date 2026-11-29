@@ -1,9 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Image } from 'react-native';
+import { SubscriptionSkeleton } from '../components/SubscriptionSkeleton';
+import { TopLoader } from '../components/TopLoader';
+import { useLoader } from '../lib/loader';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuth } from '../context/AuthContext';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import Toast from 'react-native-toast-message';
 import TopBar from '../components/TopBar';
@@ -71,11 +75,35 @@ export default function SubscriptionScreen({ navigation }: any) {
     const fetchPrices = async () => {
       const { data } = await supabase.from('app_pricing').select('*');
       if (data) {
-        setCoreData(data.find(d => d.plan_key === 'core'));
-        setPremiumData(data.find(d => d.plan_key === 'premium'));
+        const core = data.find(d => d.plan_key === 'core');
+        const premium = data.find(d => d.plan_key === 'premium');
+        
+        setCoreData(core);
+        setPremiumData(premium);
+        
+        // Save to cache for next time
+        try {
+          await AsyncStorage.setItem('@lu_prices', JSON.stringify({ core, premium }));
+        } catch (e) {}
       }
       setLoadingPrices(false);
     };
+
+    // Load from cache FIRST (Instant)
+    const loadCache = async () => {
+      try {
+        const cached = await AsyncStorage.getItem('@lu_prices');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (parsed.core) setCoreData(parsed.core);
+          if (parsed.premium) setPremiumData(parsed.premium);
+          setLoadingPrices(false); // Instantly hide skeleton!
+        }
+      } catch (e) {}
+    };
+    loadCache();
+
+    // Fetch fresh data in background
     fetchPrices();
 
     const channel = supabase.channel('pricing_changes')
@@ -153,7 +181,16 @@ export default function SubscriptionScreen({ navigation }: any) {
   };
 
   if (loadingPrices) {
-    return <View style={{ flex: 1, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center' }}><ActivityIndicator color="#FFD700" /></View>;
+    return (
+    <View style={{ flex: 1, backgroundColor: '#000' }}>
+      <TopLoader />
+      <ScrollView contentContainerStyle={{ padding: 20, paddingTop: 100 }}>
+        <SubscriptionSkeleton />
+        <SubscriptionSkeleton />
+        <SubscriptionSkeleton />
+      </ScrollView>
+    </View>
+  );
   }
 
   // ACTIVE STATE (Already Subscribed)
@@ -250,7 +287,7 @@ export default function SubscriptionScreen({ navigation }: any) {
         )}
         {step === 'polling' && (
           <>
-            <ActivityIndicator size="large" color="#FFD700" />
+            {/* Top Loader handles loading */}
             <Text style={{ color: '#fff', fontSize: 20, fontWeight: '800', marginTop: 24, textAlign: 'center' }}>Waiting for M-Pesa PIN...</Text>
           </>
         )}

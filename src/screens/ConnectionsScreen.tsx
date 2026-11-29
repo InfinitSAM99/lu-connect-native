@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import TopNav from '../components/TopNav';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { TopLoader } from '../components/TopLoader';
+import { useLoader } from '../lib/loader';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import TopBar from '../components/TopBar';
@@ -92,6 +94,10 @@ export default function ConnectionsScreen({ navigation }: any) {
   const suggestedPool = suggestQuery.data || [];
   const loading = reqQuery.isLoading || suggestQuery.isLoading;
 
+  useEffect(() => {
+    useLoader.getState().setLoading(reqQuery.isLoading || suggestQuery.isLoading);
+  }, [reqQuery.isFetching, suggestQuery.isFetching]);
+
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['connections-req', myId] });
     queryClient.invalidateQueries({ queryKey: ['connections-suggest', myId] });
@@ -176,6 +182,7 @@ export default function ConnectionsScreen({ navigation }: any) {
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
+      <TopLoader />
       <TopBar 
         hero 
         title="Network" 

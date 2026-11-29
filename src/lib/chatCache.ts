@@ -1,113 +1,62 @@
-// @ts-nocheck
-/* ============================================================
-   Chat cache — localStorage-backed, versioned, per-user.
-   ------------------------------------------------------------
-   Used by Conversation.jsx and Messages.jsx to hydrate
-   instantly on open, then refresh in background.
-   ============================================================ */
+import * as SQLite from 'expo-sqlite';
 
-const PREFIX = 'lu_chat_cache:';
-const VERSION = 2;
+let db: SQLite.SQLiteDatabase | null = null;
 
-function key(userId, kind, sub = 'all') {
-  return `${PREFIX}v${VERSION}:${userId}:${kind}:${sub}`;
-}
-
-function safeParse(raw) {
-  try { return JSON.parse(raw); } catch { return null; }
-}
-
-/* ---------- conversations list ---------- */
-export function readConvList(userId) {
-  if (!userId) return null;
-  try {
-    const raw = localStorage.getItem(key(userId, 'convs'));
-    if (!raw) return null;
-    const parsed = safeParse(raw);
-    if (!parsed?.data) return null;
-    return parsed.data;
-  } catch {
-    return null;
-  }
-}
-
-export function writeConvList(userId, data) {
-  if (!userId || !data) return;
-  try {
-    localStorage.setItem(
-      key(userId, 'convs'),
-      JSON.stringify({ data, ts: Date.now() })
-    );
-  } catch {
-    // storage full — drop oldest message caches to make room
-    try {
-      const toDelete = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith(`${PREFIX}v${VERSION}:${userId}:conv:`)) toDelete.push(k);
-      }
-      toDelete.forEach((k) => localStorage.removeItem(k));
-      localStorage.setItem(
-        key(userId, 'convs'),
-        JSON.stringify({ data, ts: Date.now() })
+export async function initChatCache() {
+  if (!db) {
+    db = await SQLite.openDatabaseAsync('lu_chat_cache.db');
+    await db.execAsync(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT,
+        sender_id TEXT,
+        content TEXT,
+        attachment_url TEXT,
+        attachment_type TEXT,
+        attachment_name TEXT,
+        is_deleted INTEGER,
+        read_at TEXT,
+        created_at TEXT,
+        parent_id TEXT,
+        sender_json TEXT
       );
-    } catch {}
+      CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages (conversation_id, created_at);
+    `);
   }
+  return db;
 }
 
-/* ---------- per-conversation messages ----------
-   Keeps only the last N messages to bound storage.
-   ------------------------------------------------ */
-const MAX_CACHED_MESSAGES = 60;
-
-export function readConvMessages(userId, conversationId) {
-  if (!userId || !conversationId) return null;
-  try {
-    const raw = localStorage.getItem(key(userId, 'conv', conversationId));
-    if (!raw) return null;
-    const parsed = safeParse(raw);
-    if (!parsed?.data) return null;
-    return parsed.data;
-  } catch {
-    return null;
-  }
-}
-
-export function writeConvMessages(userId, conversationId, payload) {
-  if (!userId || !conversationId || !payload) return;
-  try {
-    // Trim to last N messages to keep it cheap
-    const msgs = payload.messages || [];
-    const trimmed = msgs.length > MAX_CACHED_MESSAGES
-      ? msgs.slice(-MAX_CACHED_MESSAGES)
-      : msgs;
-    const toStore = { ...payload, messages: trimmed };
-    localStorage.setItem(
-      key(userId, 'conv', conversationId),
-      JSON.stringify({ data: toStore, ts: Date.now() })
+export async function cacheMessages(conversationId: string, messages: any[]) {
+  if (!db) await initChatCache();
+  if (!db) return;
+  
+  // Save last 60 messages
+  const toSave = messages.slice(-60);
+  for (const m of toSave) {
+    await db.runAsync(
+      `INSERT OR REPLACE INTO messages (id, conversation_id, sender_id, content, attachment_url, attachment_type, attachment_name, is_deleted, read_at, created_at, parent_id, sender_json) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [m.id, m.conversation_id, m.sender_id, m.content || '', m.attachment_url, m.attachment_type, m.attachment_name, m.is_deleted ? 1 : 0, m.read_at, m.created_at, m.parent_id, JSON.stringify(m.sender)]
     );
-  } catch {
-    // ignore storage errors
   }
 }
 
-export function removeConvMessages(userId, conversationId) {
-  if (!userId || !conversationId) return;
-  try {
-    localStorage.removeItem(key(userId, 'conv', conversationId));
-  } catch {}
+export async function getCachedMessages(conversationId: string) {
+  if (!db) await initChatCache();
+  if (!db) return [];
+  
+  const rows = await db.getAllAsync(`SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC`, [conversationId]);
+  return rows.map((r: any) => ({
+    ...r,
+    is_deleted: r.is_deleted === 1,
+    sender: r.sender_json ? JSON.parse(r.sender_json) : null,
+    parent: null, // Skip parent for cache simplicity
+  }));
 }
 
-/* ---------- wipe everything for a user ---------- */
-export function clearUserChatCache(userId) {
-  if (!userId) return;
-  try {
-    const prefix = `${PREFIX}v${VERSION}:${userId}:`;
-    const toDelete = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && k.startsWith(prefix)) toDelete.push(k);
-    }
-    toDelete.forEach((k) => localStorage.removeItem(k));
-  } catch {}
+export async function clearCache() {
+  if (!db) await initChatCache();
+  if (!db) return;
+  await db.execAsync(`DELETE FROM messages;`);
 }

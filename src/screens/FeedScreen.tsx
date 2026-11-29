@@ -1,3 +1,5 @@
+import { useLoader } from '../lib/loader';
+import { TopLoader } from '../components/TopLoader';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, RefreshControl, Alert, TouchableOpacity, Modal, Keyboard, ScrollView, Image, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -287,6 +289,11 @@ export default function FeedScreen({ navigation, route }: any) {
   const posts = stickyPost ? [stickyPost, ...otherPosts] : otherPosts;
 
   const isLoading = feedQuery.isLoading && posts.length === 0;
+  
+  useEffect(() => {
+    useLoader.getState().setLoading(feedQuery.isFetching);
+  }, [feedQuery.isFetching]);
+
   const error = feedQuery.error?.message;
 
   const storiesQuery = useQuery({
@@ -455,6 +462,7 @@ export default function FeedScreen({ navigation, route }: any) {
         </ScrollView>
       </View>
 
+      <TopLoader />
       {isLoading ? (
         <ScrollView showsVerticalScrollIndicator={false}>
           <SkeletonPost />
@@ -569,7 +577,13 @@ export default function FeedScreen({ navigation, route }: any) {
           removeClippedSubviews={false}
           updateCellsBatchingPeriod={50}
           showsVerticalScrollIndicator={false}
-          ListFooterComponent={feedQuery.isFetchingNextPage ? (<View style={{ padding: 20, alignItems: 'center' }}><ActivityIndicator color="#ef4444" /></View>) : !feedQuery.hasNextPage && posts.length > 0 ? (<Text style={{ textAlign: 'center', color: '#6d7382', padding: 20, fontSize: 13 }}>You're all caught up 🎉</Text>) : null}
+          ListFooterComponent={feedQuery.isFetchingNextPage ? (
+            <View style={{ paddingTop: 16 }}>
+              <SkeletonPost />
+            </View>
+          ) : !feedQuery.hasNextPage && posts.length > 0 ? (
+            <View style={{ height: 60 }} /> /* Clean blank space instead of the text */
+          ) : null}
         />
       )}
 

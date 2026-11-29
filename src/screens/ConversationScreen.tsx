@@ -8,6 +8,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { BlurView } from 'expo-blur';
 import { useAudioRecorder, AudioModule, RecordingPresets } from 'expo-audio';
 import { supabase } from '../lib/supabase';
+import { initChatCache, cacheMessages, getCachedMessages } from '../lib/chatCache';
 import { useAuth } from '../context/AuthContext';
 import { THEMES } from '../lib/chatThemes';
 import { GroupMembersList } from '../components/ChatHelpers';
@@ -75,7 +76,10 @@ async function loadConversation(conversationId: string, myId: string) {
     myRole = gm?.role || null;
   }
 
-  return {
+  // Save fresh messages to cache
+    cacheMessages(conversationId, enriched);
+    
+    return {
     messages: enriched, other: otherProfile, otherOnline,
     myTheme: myMembership?.theme || 'classic',
     myBlur: myMembership?.theme_blur || 0,

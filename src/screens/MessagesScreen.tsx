@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, FlatList, ScrollView, Image, ActivityIndicator, Alert, Modal } from 'react-native';
+import { ChatSkeleton } from '../components/ChatSkeleton';
+import { TopLoader } from '../components/TopLoader';
+import { useLoader } from '../lib/loader';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -193,7 +196,24 @@ export default function MessagesScreen({ navigation }: any) {
     ]);
   };
 
-  if (convsQuery.isLoading) return <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color="#ef4444" /></View>;
+  useEffect(() => {
+    useLoader.getState().setLoading(convsQuery.isLoading);
+  }, [convsQuery.isFetching]);
+
+  if (convsQuery.isLoading) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#000' }}>
+        <TopLoader />
+        <View style={{ paddingTop: 80 }}>
+          <ChatSkeleton />
+          <ChatSkeleton />
+          <ChatSkeleton />
+          <ChatSkeleton />
+          <ChatSkeleton />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>

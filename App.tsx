@@ -20,10 +20,21 @@ import OfflineBanner from './src/components/OfflineBanner';
 import Toast from 'react-native-toast-message';
 import { toastConfig } from './src/components/PremiumToast';
 import { navigationRef } from './src/navigation/navigationRef';
+import { TopLoader } from './src/components/TopLoader';
 import { initPushNotifications } from './src/lib/notifications';
 import { supabase } from './src/lib/supabase';
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 1000 * 60 * 5, // Data is considered fresh for 5 minutes
+      gcTime: 1000 * 60 * 60 * 24, // Keep unused data in cache for 24 hours
+      refetchOnWindowFocus: false, // Don't refetch just because the app came to foreground
+      refetchOnMount: false, // If data is in cache, don't refetch immediately on mount
+      retry: 1,
+    },
+  },
+});
 
 function PushNotificationManager() {
   const { profile } = useAuth();
@@ -140,6 +151,7 @@ export default function App() {
           <AuthProvider>
             <PushNotificationManager />
             <OfflineBanner />
+            <TopLoader />
             <AppNavigator />
             <GlobalCallListener />
             <IncomingCallOverlay />
