@@ -280,7 +280,7 @@ export default function FeedScreen({ navigation, route }: any) {
   const upcomingEvents = eventsQuery.data || [];
   const suggestions = suggestionsQuery.data || [];
 
-  useFocusEffect(React.useCallback(() => { if (myId) feedQuery.refetch(); }, [myId]));
+  useFocusEffect(React.useCallback(() => { if (myId && !feedQuery.data) feedQuery.refetch(); }, [myId, feedQuery.data]));
 
   // Flatten the paginated data
   const allPosts = feedQuery.data?.pages.flat() || [];
@@ -291,7 +291,7 @@ export default function FeedScreen({ navigation, route }: any) {
   const isLoading = feedQuery.isLoading && posts.length === 0;
   
   useEffect(() => {
-    useLoader.getState().setLoading(feedQuery.isFetching);
+    useLoader.getState().setLoading(feedQuery.isLoading && posts.length === 0);
   }, [feedQuery.isFetching]);
 
   const error = feedQuery.error?.message;
