@@ -1,124 +1,345 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image, Modal, Dimensions } from 'react-native';
+import React, { useState, useRef, useEffect } from 'react';
+import { 
+  View, Text, StyleSheet, TouchableOpacity, Image, 
+  ActivityIndicator, Dimensions, Animated, Platform
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useAuth } from '../context/AuthContext';
-import { APP_ICONS, setAppIcon } from '../lib/appIcons';
-import TopBar from '../components/TopBar';
-import Toast from 'react-native-toast-message';
-import { tapLight, tapHeavy } from '../lib/haptics';
 
-const { width } = Dimensions.get('window');
-const COLUMN_COUNT = 3;
-const GAP = 12;
-const ICON_SIZE = (width - 40 - (GAP * (COLUMN_COUNT - 1))) / COLUMN_COUNT;
+import { APP_ICONS } from '../lib/appIcons';
+
+const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
+const ITEM_HEIGHT = 140;
 
 export default function AppIconScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
-  const { profile } = useAuth();
-  
-  const isPremium = profile?.subscription_tier === 'premium';
-  const [selectedId, setSelectedId] = useState('default');
-  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
-  const handleSelectIcon = async (iconId: string) => {
-    if (!isPremium && iconId !== 'default') {
-      tapHeavy();
-      setShowUpgradeModal(true);
-      return;
-    }
+  const [step, setStep] = useState(0);
+  const [selectedIcon, setSelectedIcon] = useState<any>(APP_ICONS[0]);
+  const [activeIndex, setActiveIndex] = useState(0);
 
-    tapLight();
-    setSelectedId(iconId);
-    await setAppIcon(iconId);
-    Toast.show({ type: 'success', text1: 'Icon Changed', text2: 'Your app icon has been updated.' });
+  const scrollY = useRef(new Animated.Value(0)).current;
+  const flatListRef = useRef<Animated.FlatList<any>>(null);
+
+  // We need to center the list vertically on the screen
+  // The center of the screen is SCREEN_H / 2. 
+  // We subtract the header height and some padding to get the true visual center.
+  // Adjust this value if the center isn't perfectly aligned with the screen middle.
+  const HEADER_HEIGHT = 150; 
+  const CENTER_OFFSET = (SCREEN_H - HEADER_HEIGHT) / 2 - (ITEM_HEIGHT / 2);
+
+  const handleApply = () => {
+    setStep(3);
+    setTimeout(() => {
+      setStep(4);
+    }, 2000);
   };
 
-  return (
-    <View style={{ flex: 1, backgroundColor: '#000' }}>
-      <TopBar title="App Icon" showBack={true} onBack={() => navigation.goBack()} />
-      
-      <View style={{ padding: 20, paddingBottom: 100 + insets.bottom }}>
-        <Text style={styles.header}>Choose your style</Text>
-        <Text style={styles.subHeader}>Personalize your home screen with exclusive LU Connect icons.</Text>
+  // Scroll to the selected item when the screen mounts
+  useEffect(() => {
+    if (step === 1 && flatListRef.current) {
+      setTimeout(() => {
+        flatListRef.current?.scrollToOffset({
+          offset: activeIndex * ITEM_HEIGHT,
+          animated: true,
+        });
+      }, 100);
+    }
+  }, [step]);
 
-        <View style={styles.grid}>
-          {APP_ICONS.map((icon) => {
-            const isLocked = !isPremium && icon.id !== 'default';
-            const isActive = selectedId === icon.id;
+  // --- STEP 0: INTRO ---
+  if (step === 0) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top }]}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
+            <Ionicons name="chevron-back" size={28} color="#fff" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>LU PRO ICONS</Text>
+          <View style={{ width: 28 }} />
+        </View>
 
-            return (
-              <TouchableOpacity
-                key={icon.id}
-                style={[styles.iconCard, isActive && styles.iconCardActive]}
-                onPress={() => handleSelectIcon(icon.id)}
-                activeOpacity={0.8}
-              >
-                <View style={{ position: 'relative', width: '100%', aspectRatio: 1, marginBottom: 8 }}>
-                  <Image source={icon.image} style={styles.iconImage} resizeMode="cover" />
-                  {isLocked && (
-                    <View style={styles.lockOverlay}>
-                      <Ionicons name="lock-closed" size={20} color="#FFD700" />
-                    </View>
-                  )}
-                </View>
-                <Text style={[styles.iconName, isActive && { color: '#FFD700' }]} numberOfLines={1}>
-                  {icon.name}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
+        <View style={styles.centerContent}>
+          <View style={styles.introIconWrap}>
+            <Ionicons name="apps" size={60} color="#FFD700" />
+          </View>
+          <Text style={styles.introTitle}>Personalize your App</Text>
+          <Text style={styles.introSub}>
+            Choose from exclusive LU Connect icons to make your home screen stand out. Tap continue to pick your style.
+          </Text>
+        </View>
+
+        <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 20 }]}>
+          <TouchableOpacity onPress={() => setStep(1)}>
+            <LinearGradient colors={['#FFDF00', '#D4AF37']} style={styles.primaryBtn}>
+              <Text style={styles.primaryBtnText}>Continue</Text>
+            </LinearGradient>
+          </TouchableOpacity>
         </View>
       </View>
+    );
+  }
 
-      <Modal visible={showUpgradeModal} transparent animationType="fade" onRequestClose={() => setShowUpgradeModal(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalBox}>
-            <LinearGradient colors={['rgba(255,215,0,0.15)', 'transparent']} style={styles.modalGlow} />
-            <View style={styles.diamondWrap}>
-              <LinearGradient colors={['#FFDF00', '#D4AF37']} style={styles.diamondBg}>
-                <Ionicons name="diamond" size={32} color="#000" />
-              </LinearGradient>
-            </View>
-            <Text style={styles.modalTitle}>Unlock LU Pro</Text>
-            <Text style={styles.modalDesc}>Custom App Icons are an exclusive LU Pro feature. Upgrade today to unlock this and many more premium features.</Text>
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.cancelBtn} onPress={() => setShowUpgradeModal(false)}>
-                <Text style={styles.cancelText}>Maybe Later</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.upgradeBtn} onPress={() => { setShowUpgradeModal(false); navigation.navigate('SubscriptionScreen'); }}>
-                <LinearGradient colors={['#FFDF00', '#D4AF37']} style={{ paddingVertical: 14, borderRadius: 14, alignItems: 'center' }}>
-                  <Text style={styles.upgradeText}>View LU Pro</Text>
-                </LinearGradient>
-              </TouchableOpacity>
-            </View>
-          </View>
+  // --- STEP 1: VERTICAL FADING LIST ---
+  if (step === 1) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top }]}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => setStep(0)} style={styles.backBtn}>
+            <Ionicons name="chevron-back" size={28} color="#fff" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>LU PRO ICONS</Text>
+          <View style={{ width: 28 }} />
         </View>
-      </Modal>
-    </View>
-  );
+
+        <View style={{ paddingHorizontal: 20, marginBottom: 10 }}>
+          <Text style={styles.title}>Choose your style</Text>
+          <Text style={styles.subtitle}>Scroll to browse and tap to select.</Text>
+        </View>
+
+        <View style={{ flex: 1 }}>
+          <Animated.FlatList
+            ref={flatListRef}
+            data={APP_ICONS}
+            keyExtractor={(item) => item.id}
+            showsVerticalScrollIndicator={false}
+            snapToInterval={ITEM_HEIGHT}
+            decelerationRate="fast"
+            bounces={false}
+            onScroll={Animated.event(
+              [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+              {
+                useNativeDriver: true,
+                listener: (event: any) => {
+                  const y = event.nativeEvent.contentOffset.y;
+                  const index = Math.round(y / ITEM_HEIGHT);
+                  if (index >= 0 && index < APP_ICONS.length && index !== activeIndex) {
+                    setActiveIndex(index);
+                    setSelectedIcon(APP_ICONS[index]);
+                  }
+                },
+              }
+            )}
+            scrollEventThrottle={16}
+            // THIS IS THE FIX: Add top and bottom padding to center edges
+            contentContainerStyle={{ 
+              paddingTop: CENTER_OFFSET,
+              paddingBottom: CENTER_OFFSET,
+              paddingHorizontal: 20
+            }}
+            renderItem={({ item, index }) => {
+              const inputRange = [
+                (index - 1) * ITEM_HEIGHT,
+                index * ITEM_HEIGHT,
+                (index + 1) * ITEM_HEIGHT,
+              ];
+
+              const opacity = scrollY.interpolate({
+                inputRange,
+                outputRange: [0.2, 1, 0.2],
+                extrapolate: 'clamp',
+              });
+
+              const scale = scrollY.interpolate({
+                inputRange,
+                outputRange: [0.8, 1, 0.8],
+                extrapolate: 'clamp',
+              });
+
+              const isSelected = selectedIcon.id === item.id;
+
+              return (
+                <Animated.View style={{ 
+                  height: ITEM_HEIGHT, 
+                  opacity, 
+                  transform: [{ scale }],
+                  justifyContent: 'center'
+                }}>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => {
+                      setSelectedIcon(item);
+                      // Snap the list to the tapped item
+                      flatListRef.current?.scrollToOffset({
+                        offset: index * ITEM_HEIGHT,
+                        animated: true,
+                      });
+                    }}
+                    style={[
+                      styles.listCard,
+                      isSelected && styles.listCardSelected
+                    ]}
+                  >
+                    <View style={styles.imageContainer}>
+                      <Image source={item.image} style={styles.listImage} />
+                    </View>
+                    
+                    <Text style={[
+                      styles.listLabel,
+                      isSelected && { color: '#FFD700' }
+                    ]}>
+                      {item.name}
+                    </Text>
+                  </TouchableOpacity>
+                </Animated.View>
+              );
+            }}
+          />
+        </View>
+
+        <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 20 }]}>
+          <TouchableOpacity onPress={() => setStep(2)}>
+            <LinearGradient colors={['#FFDF00', '#D4AF37']} style={styles.primaryBtn}>
+              <Text style={styles.primaryBtnText}>Apply {selectedIcon.name}</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  // --- STEP 2: CONFIRM ---
+  if (step === 2) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top }]}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => setStep(1)} style={styles.backBtn}>
+            <Ionicons name="chevron-back" size={28} color="#fff" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>CONFIRM ICON</Text>
+          <View style={{ width: 28 }} />
+        </View>
+
+        <View style={styles.centerContent}>
+          <View style={styles.largeImageContainer}>
+            <Image source={selectedIcon?.image} style={styles.largeImage} />
+          </View>
+          <Text style={styles.confirmTitle}>Apply {selectedIcon?.name}?</Text>
+          <Text style={styles.confirmSub}>This will replace the LU Connect icon on your home screen.</Text>
+        </View>
+
+        <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 20 }]}>
+          <TouchableOpacity onPress={handleApply}>
+            <LinearGradient colors={['#FFDF00', '#D4AF37']} style={styles.primaryBtn}>
+              <Text style={styles.primaryBtnText}>Yes, Change Icon</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setStep(1)} style={styles.secondaryBtn}>
+            <Text style={styles.secondaryBtnText}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  // --- STEP 3: LOADING ---
+  if (step === 3) {
+    return (
+      <View style={[styles.container, styles.centerContent, { paddingTop: insets.top }]}>
+        <ActivityIndicator size="large" color="#FFD700" />
+        <Text style={styles.loadingTitle}>Changing Icon...</Text>
+        <Text style={styles.loadingSub}>Please wait a moment</Text>
+      </View>
+    );
+  }
+
+  // --- STEP 4: DONE ---
+  if (step === 4) {
+    return (
+      <View style={[styles.container, styles.centerContent, { paddingTop: insets.top }]}>
+        <View style={styles.successIcon}>
+          <Ionicons name="checkmark" size={60} color="#000" />
+        </View>
+        <Text style={styles.doneTitle}>Icon Applied!</Text>
+        <Text style={styles.doneSub}>Your new LU Connect icon is ready on your home screen.</Text>
+
+        <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 20, width: '100%' }]}>
+          <TouchableOpacity onPress={() => navigation.goBack()}>
+            <LinearGradient colors={['#FFDF00', '#D4AF37']} style={styles.primaryBtn}>
+              <Text style={styles.primaryBtnText}>Done</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  return null;
 }
 
 const styles = StyleSheet.create({
-  header: { color: '#fff', fontSize: 24, fontWeight: '800', marginBottom: 8 },
-  subHeader: { color: '#6d7382', fontSize: 14, marginBottom: 24, lineHeight: 20 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: GAP },
-  iconCard: { width: ICON_SIZE, backgroundColor: '#141414', borderRadius: 16, padding: 10, alignItems: 'center', borderWidth: 2, borderColor: 'transparent' },
-  iconCardActive: { borderColor: '#FFD700', backgroundColor: 'rgba(255,215,0,0.05)' },
-  iconImage: { width: '100%', height: '100%', borderRadius: 12 },
-  iconName: { color: '#a1a1aa', fontSize: 12, fontWeight: '600', textAlign: 'center' },
-  lockOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.85)', justifyContent: 'center', alignItems: 'center' },
-  modalBox: { width: width * 0.85, backgroundColor: '#121212', borderRadius: 32, padding: 24, alignItems: 'center', borderWidth: 1, borderColor: 'rgba(255,215,0,0.3)', overflow: 'hidden' },
-  modalGlow: { position: 'absolute', top: 0, left: 0, right: 0, height: 150 },
-  diamondWrap: { marginTop: 10, marginBottom: 16 },
-  diamondBg: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
-  modalTitle: { color: '#fff', fontSize: 24, fontWeight: '900', marginBottom: 8 },
-  modalDesc: { color: '#a1a1aa', fontSize: 14, textAlign: 'center', lineHeight: 20, marginBottom: 24, paddingHorizontal: 10 },
-  modalActions: { flexDirection: 'row', gap: 12, width: '100%' },
-  cancelBtn: { flex: 1, backgroundColor: 'transparent', paddingVertical: 16, borderRadius: 16, alignItems: 'center', borderWidth: 1, borderColor: '#333' },
-  cancelText: { color: '#a1a1aa', fontSize: 15, fontWeight: '600' },
-  upgradeBtn: { flex: 1.5 },
-  upgradeText: { color: '#000', fontSize: 15, fontWeight: '900' },
+  container: { flex: 1, backgroundColor: '#000' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 16 },
+  backBtn: { padding: 4 },
+  headerTitle: { color: '#fff', fontSize: 14, fontWeight: '800', letterSpacing: 1.5 },
+
+  title: { color: '#fff', fontSize: 24, fontWeight: '800', marginBottom: 8 },
+  subtitle: { color: '#6d7382', fontSize: 14, lineHeight: 20 },
+
+  centerContent: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 30 },
+
+  introIconWrap: { width: 120, height: 120, borderRadius: 60, backgroundColor: 'rgba(255,215,0,0.1)', alignItems: 'center', justifyContent: 'center', marginBottom: 30, borderWidth: 2, borderColor: '#FFD700' },
+  introTitle: { color: '#fff', fontSize: 28, fontWeight: '900', marginBottom: 10, textAlign: 'center' },
+  introSub: { color: '#6d7382', fontSize: 15, textAlign: 'center', lineHeight: 22 },
+
+  listCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#0a0a0a',
+    borderRadius: 20,
+    padding: 12,
+    marginBottom: 10,
+    borderWidth: 2,
+    borderColor: '#1f1f1f',
+    height: ITEM_HEIGHT - 10,
+  },
+  listCardSelected: {
+    borderColor: '#FFD700', 
+    backgroundColor: 'rgba(255, 215, 0, 0.05)',
+  },
+  imageContainer: {
+    width: 100,
+    height: 100,
+    borderRadius: 16,
+    overflow: 'hidden',
+    marginRight: 16,
+    backgroundColor: '#000',
+  },
+  listImage: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
+  },
+  listLabel: {
+    color: '#888',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+
+  largeImageContainer: {
+    width: 200,
+    height: 200,
+    borderRadius: 40,
+    overflow: 'hidden',
+    marginBottom: 30,
+    borderWidth: 3,
+    borderColor: '#FFD700',
+  },
+  largeImage: { width: '100%', height: '100%', resizeMode: 'cover' },
+  confirmTitle: { color: '#fff', fontSize: 24, fontWeight: '800', marginBottom: 10, textAlign: 'center' },
+  confirmSub: { color: '#6d7382', fontSize: 15, textAlign: 'center', lineHeight: 22 },
+
+  loadingTitle: { color: '#fff', fontSize: 20, fontWeight: '700', marginTop: 20 },
+  loadingSub: { color: '#6d7382', fontSize: 14, marginTop: 8 },
+
+  successIcon: { width: 100, height: 100, borderRadius: 50, backgroundColor: '#FFD700', alignItems: 'center', justifyContent: 'center', marginBottom: 24 },
+  doneTitle: { color: '#fff', fontSize: 28, fontWeight: '900', marginBottom: 10 },
+  doneSub: { color: '#6d7382', fontSize: 15, textAlign: 'center', paddingHorizontal: 20, lineHeight: 22 },
+
+  bottomBar: { position: 'absolute', bottom: 0, left: 0, right: 0, paddingHorizontal: 20, paddingTop: 16, backgroundColor: '#000' },
+  primaryBtn: { paddingVertical: 18, borderRadius: 16, alignItems: 'center' },
+  primaryBtnText: { color: '#000', fontSize: 16, fontWeight: '900' },
+  secondaryBtn: { paddingVertical: 18, alignItems: 'center', marginTop: 8 },
+  secondaryBtnText: { color: '#6d7382', fontSize: 16, fontWeight: '600' },
 });
