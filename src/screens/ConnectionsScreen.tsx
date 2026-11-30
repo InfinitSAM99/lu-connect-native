@@ -18,7 +18,7 @@ async function loadFollowLists(profileId: string) {
   const [followingRes, followersRes, profileRes] = await Promise.all([
     supabase.from('follows').select('following_id, created_at').eq('follower_id', profileId).eq('status', 'accepted').order('created_at', { ascending: false }),
     supabase.from('follows').select('follower_id, created_at').eq('following_id', profileId).eq('status', 'accepted').order('created_at', { ascending: false }),
-    supabase.from('profiles').select('id, full_name, avatar_url, is_verified, is_private, is_bot').eq('id', profileId).maybeSingle(),
+    supabase.from('public_profiles').select('id, full_name, avatar_url, is_verified, is_private, is_bot').eq('id', profileId).maybeSingle(),
   ]);
 
   const followingIds = (followingRes.data || []).map((r: any) => r.following_id);
@@ -27,7 +27,7 @@ async function loadFollowLists(profileId: string) {
 
   let profileMap: Record<string, any> = {};
   if (allIds.length > 0) {
-    const { data: profiles } = await supabase.from('profiles').select('id, full_name, avatar_url, year_of_study, is_verified, is_broadcast_only, is_private, is_bot').eq('is_bot', false).in('id', allIds);
+    const { data: profiles } = await supabase.from('public_profiles').select('id, full_name, avatar_url, year_of_study, is_verified, is_broadcast_only, is_private, is_bot').eq('is_bot', false).in('id', allIds);
     (profiles || []).forEach((p: any) => { profileMap[p.id] = p; });
   }
 
@@ -48,7 +48,7 @@ async function loadPendingFollows(profileId: string) {
   const requesterIds = (pendingReqs || []).map((r: any) => r.follower_id);
   let profileMap: Record<string, any> = {};
   if (requesterIds.length > 0) {
-    const { data: profiles } = await supabase.from('profiles').select('id, full_name, avatar_url, year_of_study, is_verified, is_broadcast_only, is_private').eq('is_bot', false).in('id', requesterIds);
+    const { data: profiles } = await supabase.from('public_profiles').select('id, full_name, avatar_url, year_of_study, is_verified, is_broadcast_only, is_private').eq('is_bot', false).in('id', requesterIds);
     (profiles || []).forEach((p: any) => { profileMap[p.id] = p; });
   }
 
@@ -59,7 +59,7 @@ async function loadPendingFollows(profileId: string) {
 async function loadDiscover(profileId: string, myProfile: any) {
   const [followsRes, profilesRes] = await Promise.all([
     supabase.from('follows').select('following_id').eq('follower_id', profileId),
-    supabase.from('profiles').select('id, full_name, avatar_url, year_of_study, is_verified, is_private, is_bot, residence, faculty').eq('is_bot', false).eq('approval_status', 'approved').neq('id', profileId).order('created_at', { ascending: false }).limit(100)
+    supabase.from('public_profiles').select('id, full_name, avatar_url, year_of_study, is_verified, is_private, is_bot, residence, faculty').eq('is_bot', false).eq('approval_status', 'approved').neq('id', profileId).order('created_at', { ascending: false }).limit(100)
   ]);
 
   const excludeIds = new Set((followsRes.data || []).map((f: any) => f.following_id));

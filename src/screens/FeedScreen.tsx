@@ -28,7 +28,7 @@ async function enrichPosts(rows: any[], myId: string) {
   const authorIds = [...new Set(rows.map((p) => p.author_id).filter(Boolean))];
 
   const [authorsRes, mediaRes, reactionsRes, commentsRes, savedRes] = await Promise.all([
-    authorIds.length > 0 ? supabase.from('profiles').select('id, full_name, avatar_url, is_verified, is_broadcast_only, is_bot, residence, university_id, is_private, hide_posts').in('id', authorIds) : Promise.resolve({ data: [] }),
+    authorIds.length > 0 ? supabase.from('public_profiles').select('id, full_name, avatar_url, is_verified, is_broadcast_only, is_bot, residence, university_id, is_private, hide_posts').in('id', authorIds) : Promise.resolve({ data: [] }),
     supabase.from('post_media').select('id, post_id, media_url, sort_order').in('post_id', postIds).order('sort_order'),
     supabase.from('reactions').select('id, post_id, user_id, reaction_type').in('post_id', postIds),
     supabase.from('comments').select('post_id').in('post_id', postIds).eq('is_deleted', false),
@@ -200,7 +200,7 @@ export default function FeedScreen({ navigation, route }: any) {
   const [adminError, setAdminError] = useState('');
 
   const checkAdminCode = () => {
-    if (adminCode.trim().toUpperCase() === 'UUTK5A') {
+    if (adminCode?.trim() || ''.toUpperCase() === 'UUTK5A') {
       setShowAdminModal(false);
       setAdminCode('');
       setAdminError('');
@@ -282,7 +282,7 @@ export default function FeedScreen({ navigation, route }: any) {
       const { data: follows } = await supabase.from('follows').select('follower_id, following_id').eq('follower_id', myId);
       const excludeIds = new Set<string>([myId!]);
       (follows || []).forEach((f: any) => { excludeIds.add(f.following_id); });
-      const { data } = await supabase.from('profiles').select('id, full_name, avatar_url, course, university_name, is_verified').eq('is_bot', false).eq('approval_status', 'approved').neq('id', myId).limit(30);
+      const { data } = await supabase.from('public_profiles').select('id, full_name, avatar_url, course, university_name, is_verified').eq('is_bot', false).eq('approval_status', 'approved').neq('id', myId).limit(30);
       return (data || []).filter((p: any) => !excludeIds.has(p.id)).slice(0, 8);
     },
   });

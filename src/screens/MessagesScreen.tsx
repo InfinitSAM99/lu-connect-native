@@ -40,7 +40,7 @@ async function loadConversations(profileId: string) {
   ]);
 
   const otherUserIds = [...new Set((otherMembersRes.data || []).map((r: any) => r.user_id))];
-  const { data: profiles } = otherUserIds.length > 0 ? await supabase.from('profiles').select('id, full_name, avatar_url, last_seen').in('id', otherUserIds) : { data: [] };
+  const { data: profiles } = otherUserIds.length > 0 ? await supabase.from('public_profiles').select('id, full_name, avatar_url, last_seen').in('id', otherUserIds) : { data: [] };
   const profileMap: any = {};
   (profiles || []).forEach((p: any) => { profileMap[p.id] = p; });
 
@@ -114,6 +114,15 @@ export default function MessagesScreen({ navigation }: any) {
   const readChatsRef = useRef<Set<string>>(new Set());
   const [friends, setFriends] = useState<any[]>([]);
 
+  const [blockedIds, setBlockedIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!myId) return;
+    supabase.from('blocked_users').select('blocked_id').eq('blocker_id', myId).then(({ data }) => {
+      setBlockedIds(new Set((data || []).map((b: any) => b.blocked_id)));
+    });
+  }, [myId]);
+
   useEffect(() => {
     if (!myId) return;
     (async () => {
@@ -126,7 +135,7 @@ export default function MessagesScreen({ navigation }: any) {
         .map((f: any) => f.follower_id)
         .filter((id: string) => followingSet.has(id));
       if (mutualIds.length === 0) { setFriends([]); return; }
-      const { data: profiles } = await supabase.from('profiles').select('id, full_name, avatar_url').in('id', mutualIds);
+      const { data: profiles } = await supabase.from('public_profiles').select('id, full_name, avatar_url').in('id', mutualIds);
       setFriends(profiles || []);
     })();
   }, [myId]);
@@ -175,7 +184,7 @@ export default function MessagesScreen({ navigation }: any) {
       })
     : conversationsWithReadStatus;
 
-  const openChat = (conv: any) => {
+  const openChat = async (conv: any) => {
     queryClient.setQueryData(['convs', myId], (old: any) => {
       if (!old) return old;
       return old.map((c: any) =>
@@ -183,7 +192,31 @@ export default function MessagesScreen({ navigation }: any) {
       );
     });
     readChatsRef.current.add(conv.conversation_id);
-    navigation.navigate('Conversation', { id: conv.conversation_id, otherUser: conv.other, group: conv.group });
+
+    if (conv.group || !conv.other?.id) {
+      navigation.navigate('Conversation', { id: conv.conversation_id, otherUser: conv.other, group: conv.group });
+      return;
+    }
+
+    // Check if blocked using the secure RPC
+    const { data: isBlocked } = await supabase.rpc('check_if_blocked', { target_user_id: conv.other.id });
+
+    if (isBlocked) {
+      // Find out WHO blocked WHO
+      const { data: iBlockedThem } = await supabase.from('blocked_users')
+        .select('id')
+        .eq('blocker_id', myId)
+        .eq('blocked_id', conv.other.id)
+        .maybeSingle();
+
+      navigation.navigate('BlockedChat', { 
+        conversationId: conv.conversation_id, 
+        otherUser: conv.other,
+        iBlockedThem: !!iBlockedThem 
+      });
+    } else {
+      navigation.navigate('Conversation', { id: conv.conversation_id, otherUser: conv.other, group: conv.group });
+    }
   };
 
   const handleDelete = async (c: any) => {
@@ -265,8 +298,9 @@ export default function MessagesScreen({ navigation }: any) {
         keyExtractor={(item: any) => item.conversation_id}
         contentContainerStyle={{ paddingBottom: 100 }}
         renderItem={({ item }: any) => {
-          const title = item.group?.name || item.other?.full_name || 'Unknown';
-          const avatar = item.group?.cover_url || item.other?.avatar_url;
+          const isBlocked = item.other?.id && blockedIds.has(item.other.id);
+          const title = isBlocked ? 'LU Connect User' : (item.group?.name || item.other?.full_name || 'Unknown');
+          const avatar = isBlocked ? null : (item.group?.cover_url || item.other?.avatar_url);
           const initials = title.split(' ').map((s: string) => s[0]).join('').slice(0, 2).toUpperCase();
           const lastText = item.last?.content || (item.last?.is_deleted ? 'Message deleted' : 'No messages yet');
           return (

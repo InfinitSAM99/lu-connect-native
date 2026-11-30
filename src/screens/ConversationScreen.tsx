@@ -76,10 +76,9 @@ async function loadConversation(conversationId: string, myId: string) {
     myRole = gm?.role || null;
   }
 
-  // Save fresh messages to cache
-    cacheMessages(conversationId, enriched);
-    
-    return {
+  cacheMessages(conversationId, enriched);
+
+  return {
     messages: enriched, other: otherProfile, otherOnline,
     myTheme: myMembership?.theme || 'classic',
     myBlur: myMembership?.theme_blur || 0,
@@ -109,6 +108,7 @@ export default function ConversationScreen({ route, navigation }: any) {
   const [bgOverlay, setBgOverlay] = useState(20);
   const [bgSaturation, setBgSaturation] = useState(100);
   const [brightnessLevel, setBrightnessLevel] = useState(2);
+  
   const [isBlocked, setIsBlocked] = useState(false);
   const [theyBlockedMe, setTheyBlockedMe] = useState(false);
 
@@ -150,13 +150,22 @@ export default function ConversationScreen({ route, navigation }: any) {
     queryFn: () => loadConversation(id, myId!),
   });
   const rawMessages = convQuery.data?.messages || [];
-  
-  // ⚡ OPTIMIZATION: Memoize the sorted messages
+
   const messages = useMemo(() => {
     return [...rawMessages].sort((a: any, b: any) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
   }, [rawMessages]);
 
-  const other = convQuery.data?.other || null;
+  const rawOther = convQuery.data?.other || null;
+  
+  // If blocked, we completely mask their identity
+  const other = (isBlocked || theyBlockedMe) ? {
+    ...rawOther,
+    id: rawOther?.id,
+    full_name: 'LU Connect User',
+    avatar_url: null, // forces the default letter icon
+    last_seen: null,
+    is_verified: false,
+  } : rawOther;
   const otherOnline = convQuery.data?.otherOnline || false;
   const group = convQuery.data?.group || null;
   const myRole = convQuery.data?.myRole || null;
@@ -164,18 +173,34 @@ export default function ConversationScreen({ route, navigation }: any) {
   const isGroupAdmin = myRole === 'owner' || myRole === 'admin';
   const loading = convQuery.isLoading;
 
-  useEffect(() => {
-    const checkBlock = async () => {
-      if (!myId || !other?.id) return;
-      const { data: iBlocked } = await supabase.from('blocked_users').select('id').eq('blocker_id', myId).eq('blocked_id', other.id).maybeSingle();
-      setIsBlocked(!!iBlocked);
-      const { data: blockedMe } = await supabase.from('blocked_users').select('id').eq('blocker_id', other.id).eq('blocked_id', myId).maybeSingle();
-      setTheyBlockedMe(!!blockedMe);
-    };
-    checkBlock();
-    const blockCh = supabase.channel('blocks').on('postgres_changes', { event: '*', schema: 'public', table: 'blocked_users' }, checkBlock).subscribe();
-    return () => { supabase.removeChannel(blockCh); };
+  // ⚡ REAL-TIME BLOCK CHECKER & FOCUS REFRESH
+  const checkBlockStatus = useCallback(async () => {
+    if (!myId || !other?.id) return;
+    
+    // 1. Check if I blocked them
+    const { data: iBlocked } = await supabase.from('blocked_users').select('id').eq('blocker_id', myId).eq('blocked_id', other.id).maybeSingle();
+    setIsBlocked(!!iBlocked);
+    
+    // 2. Check if they blocked me (using the secure RPC so RLS doesn't hide it)
+    const { data: theyBlocked } = await supabase.rpc('check_if_blocked', { target_user_id: other.id });
+    setTheyBlockedMe(!!theyBlocked && !iBlocked); // If I blocked them, it's 'isBlocked', not 'theyBlockedMe'
   }, [myId, other?.id]);
+
+  // Check instantly when screen opens or comes back into focus
+  useFocusEffect(
+    useCallback(() => {
+      checkBlockStatus();
+    }, [checkBlockStatus])
+  );
+
+  // Listen for realtime changes
+  useEffect(() => {
+    if (!myId || !other?.id) return;
+    const blockCh = supabase.channel('blocks-conv').on('postgres_changes', { event: '*', schema: 'public', table: 'blocked_users' }, () => {
+      checkBlockStatus();
+    }).subscribe();
+    return () => { supabase.removeChannel(blockCh); };
+  }, [myId, other?.id, checkBlockStatus]);
 
   useEffect(() => { if (convQuery.error) setErrMsg((convQuery.error as any).message); }, [convQuery.error]);
 
@@ -252,8 +277,21 @@ export default function ConversationScreen({ route, navigation }: any) {
   const lastMsgId = messages.length > 0 ? messages[messages.length - 1].id : null;
   useEffect(() => { if (lastMsgId) setTimeout(() => scrollRef.current?.scrollToEnd({ animated: false }), 100); }, [lastMsgId, isOtherTyping]);
 
-  // ⚡ OPTIMIZATION: Fire-and-forget insert with instant optimistic UI
   const insertMessage = useCallback(async (payload: any) => {
+    // Final safety net - check DB before insert
+    if (myId && other?.id) {
+      const { data: blockCheck } = await supabase.from('blocked_users')
+        .select('id')
+        .or(`and(blocker_id.eq.${myId},blocked_id.eq.${other.id}),and(blocker_id.eq.${other.id},blocked_id.eq.${myId})`)
+        .maybeSingle();
+
+      if (blockCheck) {
+        setErrMsg("You cannot send messages to this user.");
+        setIsBlocked(true);
+        return;
+      }
+    }
+
     const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const tempMsg = {
       ...payload,
@@ -264,13 +302,11 @@ export default function ConversationScreen({ route, navigation }: any) {
       created_at: new Date().toISOString(),
     };
 
-    // 1. Instantly add to UI
     queryClient.setQueryData(queryKey, (old: any) => {
       if (!old) return old;
       return { ...old, messages: [...old.messages, tempMsg] };
     });
 
-    // 2. Fire to Supabase in the background
     const { data: inserted, error } = await supabase
       .from('messages')
       .insert({ conversation_id: id, sender_id: myId, ...payload })
@@ -282,15 +318,15 @@ export default function ConversationScreen({ route, navigation }: any) {
         if (!old) return old;
         return { ...old, messages: old.messages.filter((m: any) => m.id !== tempId) };
       });
-      throw new Error(error.message);
+      setErrMsg(error.message);
+      return;
     }
 
-    // 3. Swap temp with real (removes spinner, gives real ID)
     queryClient.setQueryData(queryKey, (old: any) => {
       if (!old) return old;
       return { ...old, messages: old.messages.map((m: any) => m.id === tempId ? { ...inserted, sender: profile, _optimistic: false } : m) };
     });
-  }, [id, myId, profile, queryClient, queryKey]);
+  }, [id, myId, profile, queryClient, queryKey, isBlocked, theyBlockedMe]);
 
   const handleTyping = (val: string) => {
     setText(val);
@@ -307,29 +343,44 @@ export default function ConversationScreen({ route, navigation }: any) {
     await supabase.from('conversation_members').update({ theme_blur: blur, theme_brightness: brightness, theme_dark_overlay: overlay, theme_saturation: bgSaturation }).eq('conversation_id', id).eq('user_id', myId);
   };
 
-  // ⚡ OPTIMIZATION: Fire-and-forget typing broadcast + instant clear + instant insert
-  const sendText = () => {
+  const sendText = async () => {
+    if (isBlocked || theyBlockedMe) {
+      setErrMsg("You cannot send messages in this conversation.");
+      return;
+    }
     const content = text.trim();
     if (!content) return;
 
-    // 1. Clear input INSTANTLY
+    // 🔥 BULLETPROOF DB CHECK BEFORE SENDING
+    if (myId && other?.id) {
+      const { data: blockCheck } = await supabase.from('blocked_users')
+        .select('id')
+        .or(`and(blocker_id.eq.${myId},blocked_id.eq.${other.id}),and(blocker_id.eq.${other.id},blocked_id.eq.${myId})`)
+        .maybeSingle();
+
+      if (blockCheck) {
+        setErrMsg("You cannot send messages to this user.");
+        setIsBlocked(true);
+        return;
+      }
+    }
+
     setText('');
     setReplyingTo(null);
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
 
-    // 2. Broadcast typing-off in background (fire and forget)
-    supabase.channel(`typing:${id}`).send({ 
-      type: 'broadcast', 
-      event: 'typing', 
-      payload: { user_id: profile?.id, is_typing: false } 
+    supabase.channel(`typing:${id}`).send({
+      type: 'broadcast',
+      event: 'typing',
+      payload: { user_id: profile?.id, is_typing: false }
     }).catch(() => {});
 
-    // 3. Insert message (fire and forget - insertMessage handles optimistic UI)
     insertMessage({ content, parent_id: replyingTo?.id || null })
       .catch((e: any) => setErrMsg(e.message));
   };
 
   const toggleRecording = async () => {
+    if (isBlocked || theyBlockedMe) return;
     if (recording) {
       setRecording(false);
       clearInterval(recordingTimer.current);
@@ -364,6 +415,7 @@ export default function ConversationScreen({ route, navigation }: any) {
   };
 
   const pickImage = async () => {
+    if (isBlocked || theyBlockedMe) return;
     const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7 });
     if (res.canceled) return;
     setUploading(true);
@@ -416,11 +468,21 @@ export default function ConversationScreen({ route, navigation }: any) {
                 ) : other ? (
                   <>
                     <View style={{ marginRight: 10 }}>
-                      <PremiumAvatar avatarUrl={other.avatar_url} fullName={other.full_name} tier={other.subscription_tier || 'free'} size={40} />
+                      {isBlocked || theyBlockedMe ? (
+                        <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: '#141414', alignItems: 'center', justifyContent: 'center' }}>
+                          <Ionicons name="lock-closed" size={20} color="#6d7382" />
+                        </View>
+                      ) : (
+                        <PremiumAvatar avatarUrl={other.avatar_url} fullName={other.full_name} tier={other.subscription_tier || 'free'} size={40} />
+                      )}
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={{ fontWeight: '600', fontSize: 15, color: '#fff' }} numberOfLines={1}>{other.full_name}</Text>
-                      <Text style={{ fontSize: 11, color: otherOnline ? '#22c55e' : '#6d7382' }}>{otherOnline ? 'Online' : formatLastSeen(other.last_seen)}</Text>
+                      <Text style={{ fontWeight: '600', fontSize: 15, color: '#fff' }} numberOfLines={1}>
+                        {isBlocked || theyBlockedMe ? 'LU Connect User' : other.full_name}
+                      </Text>
+                      <Text style={{ fontSize: 11, color: '#6d7382' }}>
+                        {isBlocked || theyBlockedMe ? 'Unavailable' : (otherOnline ? 'Online' : formatLastSeen(other.last_seen))}
+                      </Text>
                     </View>
                   </>
                 ) : <Text style={{ color: '#fff' }}>Loading…</Text>}
@@ -441,7 +503,7 @@ export default function ConversationScreen({ route, navigation }: any) {
                 }}>
                   <Ionicons name={brightnessLevel === 0 ? "sunny-outline" : brightnessLevel === 1 ? "partly-sunny-outline" : "moon-outline"} size={24} color={brightnessLevel === 2 ? "#FFD700" : "#fff"} />
                 </TouchableOpacity>
-                <FastButton onPress={() => navigation.navigate('ChatInfoScreen', { conversationId: id, otherUser: other })} style={{ padding: 8, marginLeft: 0 }}>
+                <FastButton onPress={() => navigation.navigate('ChatInfoScreen', { conversationId: id, otherUser: other, isBlocked: isBlocked })} style={{ padding: 8, marginLeft: 0 }}>
                   <Ionicons name="settings" size={22} color="#fff" />
                 </FastButton>
               </View>
@@ -493,24 +555,17 @@ export default function ConversationScreen({ route, navigation }: any) {
               </View>
             )}
 
+            {/* ⚡ STRICT LOCK SCREEN (REPLACES INPUT COMPLETELY) */}
             {isBlocked ? (
-              <View style={{ paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 10), paddingTop: 10, backgroundColor: '#000', borderTopWidth: 1, borderTopColor: '#1f1f1f' }}>
-                <Text style={{ color: '#6d7382', textAlign: 'center', fontSize: 13, marginBottom: 12 }}>You blocked this user. You can't contact each other.</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <View style={[styles.inputWrap, { opacity: 0.5 }]}>
-                    <Text style={{ color: '#6d7382', fontSize: 15, paddingVertical: 12, paddingHorizontal: 12 }}>Message not allowed</Text>
-                  </View>
-                  <TouchableOpacity onPress={handleUnblock} style={{ backgroundColor: '#ef4444', borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10 }}>
-                    <Text style={{ color: '#fff', fontWeight: '700' }}>Unblock</Text>
-                  </TouchableOpacity>
-                </View>
+              <View style={{ paddingHorizontal: 20, paddingBottom: Math.max(insets.bottom, 20), paddingTop: 20, backgroundColor: '#000', borderTopWidth: 1, borderTopColor: '#1f1f1f' }}>
+                <Text style={{ color: '#fff', textAlign: 'center', fontSize: 15, fontWeight: '600', marginBottom: 16 }}>You blocked this user.</Text>
+                <TouchableOpacity onPress={handleUnblock} style={{ backgroundColor: '#ef4444', borderRadius: 12, paddingVertical: 14, alignItems: 'center' }}>
+                  <Text style={{ color: '#fff', fontWeight: '700', fontSize: 16 }}>Unblock User</Text>
+                </TouchableOpacity>
               </View>
             ) : theyBlockedMe ? (
-              <View style={{ paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 10), paddingTop: 10, backgroundColor: '#000', borderTopWidth: 1, borderTopColor: '#1f1f1f' }}>
-                <Text style={{ color: '#6d7382', textAlign: 'center', fontSize: 13, marginBottom: 12 }}>Not everyone can message this account.</Text>
-                <View style={[styles.inputWrap, { opacity: 0.5 }]}>
-                  <Text style={{ color: '#6d7382', fontSize: 15, paddingVertical: 12, paddingHorizontal: 12 }}>Message not allowed</Text>
-                </View>
+              <View style={{ paddingHorizontal: 20, paddingBottom: Math.max(insets.bottom, 20), paddingTop: 20, backgroundColor: '#000', borderTopWidth: 1, borderTopColor: '#1f1f1f' }}>
+                <Text style={{ color: '#6d7382', textAlign: 'center', fontSize: 15, fontWeight: '600' }}>Not everyone can text this account.</Text>
               </View>
             ) : (
               <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 10), backgroundColor: '#000000', borderBottomWidth: 1, borderBottomColor: '#1f1f1f' }]}>
@@ -529,7 +584,7 @@ export default function ConversationScreen({ route, navigation }: any) {
         </KeyboardAvoidingView>
       </ImageBackground>
 
-      <ChatThemePicker open={themePickerOpen} current={activeTheme} onSelect={(themeId) => { setThemePickerOpen(false); }} onClose={() => setThemePickerOpen(false)} isPremium={profile?.subscription_tier === 'premium'} />
+      <ChatThemePicker open={themePickerOpen} current={activeTheme} onNavigate={(screen) => navigation.navigate(screen)} onSelect={(themeId) => { setThemePickerOpen(false); }} onClose={() => setThemePickerOpen(false)} isPremium={profile?.subscription_tier === 'premium'} />
 
       {isGroup && (
         <Modal visible={membersOpen} transparent animationType="slide" onRequestClose={() => setMembersOpen(false)}>

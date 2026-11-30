@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
+import { useBlockedUsers } from '../hooks/useBlockedUsers';
 import { PremiumAvatar, PremiumDiamond } from '../components/PremiumBadge';
 import UserQRCode from '../components/UserQRCode';
 
@@ -86,6 +87,7 @@ export default function ProfileScreen({ route, navigation }: any) {
   const { profile: me, reloadProfile } = useAuth();
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
+  const { blockedIds } = useBlockedUsers();
 
   const [uploading, setUploading] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -93,16 +95,19 @@ export default function ProfileScreen({ route, navigation }: any) {
   const [activeTab, setActiveTab] = useState<'posts' | 'reels'>('posts');
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [myShareLink, setMyShareLink] = useState<string | null>(null);
+  const [isBlockedRPC, setIsBlockedRPC] = useState(false);
+  
+  const [following, setFollowing] = useState(false);
+  const [followStatus, setFollowStatus] = useState<'none' | 'pending' | 'accepted'>('none');
+  const [followLoading, setFollowLoading] = useState(false);
 
   const isMe = me?.id === targetId;
-  // You can only see content if it's YOUR profile, OR you are an ACCEPTED follower
-  const isFollowing = following && followStatus === 'accepted';
-  const canSeeContent = isMe || isFollowing;
+  const isBlocked = !isMe && (blockedIds.has(targetId) || isBlockedRPC);
   const queryKey = ['profile', targetId];
 
   const profileQuery = useQuery({
     queryKey,
-    enabled: !!targetId,
+    enabled: !!targetId && !isBlocked && !isBlockedRPC,
     staleTime: 0, refetchOnMount: 'always',
     queryFn: () => loadProfileData(targetId),
   });
@@ -111,8 +116,47 @@ export default function ProfileScreen({ route, navigation }: any) {
   const reels = profileQuery.data?.reels || [];
   const counts = profileQuery.data?.counts || { realFollowers: 0, following: 0, totalLikes: 0, wins: [] };
   const loading = profileQuery.isLoading;
-
   const invalidate = () => queryClient.invalidateQueries({ queryKey });
+
+  useEffect(() => {
+    if (!isMe && targetId) {
+      // 1. Initial check
+      supabase.rpc('check_if_blocked', { target_user_id: targetId })
+        .then(({ data }) => {
+          if (data) setIsBlockedRPC(true);
+        });
+
+      // 2. Real-time listener
+      const blockCh = supabase.channel(`profile-block-${targetId}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'blocked_users' }, async () => {
+          const { data } = await supabase.rpc('check_if_blocked', { target_user_id: targetId });
+          setIsBlockedRPC(!!data);
+        })
+        .subscribe();
+
+      return () => { supabase.removeChannel(blockCh); };
+    }
+    if (isMe && profile?.id) {
+      supabase.rpc('create_short_link', { p_type: 'profile', p_content_id: profile.id })
+        .then(({ data }) => {
+          if (data) setMyShareLink(`https://lu-connect-website-sigma.vercel.app/p/${data}`);
+        });
+    }
+  }, [isMe, profile?.id]);
+
+  useEffect(() => {
+    if (!me?.id || !profile?.id || me.id === profile.id) return;
+    (async () => {
+      const followRes = await supabase.from('follows').select('id, status').eq('follower_id', me.id).eq('following_id', profile.id).maybeSingle();
+      if (followRes.data) {
+        setFollowing(true);
+        setFollowStatus(followRes.data.status as any);
+      } else {
+        setFollowing(false);
+        setFollowStatus('none');
+      }
+    })();
+  }, [me?.id, profile?.id]);
 
   const pickAndUpload = async (type: 'avatar' | 'cover') => {
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
@@ -140,33 +184,6 @@ export default function ProfileScreen({ route, navigation }: any) {
     } catch (e: any) { Alert.alert('Upload failed', e.message); }
     finally { setUploading(false); setViewerTarget(null); }
   };
-
-  const [following, setFollowing] = React.useState(false);
-  const [followStatus, setFollowStatus] = React.useState<'none' | 'pending' | 'accepted'>('none');
-  const [followLoading, setFollowLoading] = React.useState(false);
-
-  React.useEffect(() => {
-    if (isMe && profile?.id) {
-      supabase.rpc('create_short_link', { p_type: 'profile', p_content_id: profile.id })
-        .then(({ data }) => {
-          if (data) setMyShareLink(`https://lu-connect-website-sigma.vercel.app/p/${data}`);
-        });
-    }
-  }, [isMe, profile?.id]);
-
-  React.useEffect(() => {
-    if (!me?.id || !profile?.id || me.id === profile.id) return;
-    (async () => {
-      const followRes = await supabase.from('follows').select('id, status').eq('follower_id', me.id).eq('following_id', profile.id).maybeSingle();
-      if (followRes.data) {
-        setFollowing(true);
-        setFollowStatus(followRes.data.status as any);
-      } else {
-        setFollowing(false);
-        setFollowStatus('none');
-      }
-    })();
-  }, [me?.id, profile?.id]);
 
   const openConversation = async () => {
     if (!me?.id || !profile?.id || followLoading) return;
@@ -198,12 +215,9 @@ export default function ProfileScreen({ route, navigation }: any) {
     finally { setFollowLoading(false); }
   };
 
-  
   const shareProfile = async () => {
     if (!profile) return;
-    
     const { data: code, error } = await supabase.rpc('create_short_link', { p_type: 'profile', p_content_id: profile.id });
-    
     if (error) {
       if (error.message.includes('Link sharing is disabled')) {
         Alert.alert('Sharing Disabled', 'This user has turned off link sharing.');
@@ -212,7 +226,6 @@ export default function ProfileScreen({ route, navigation }: any) {
       }
       return;
     }
-
     if (code) {
       Share.share({ message: `Check out ${profile.full_name} on LU Connect! https://lu-connect-website-sigma.vercel.app/p/${code}` });
     }
@@ -228,13 +241,25 @@ export default function ProfileScreen({ route, navigation }: any) {
     finally { setDeleteTarget(null); }
   };
 
+  if (isBlocked) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
+        <Ionicons name="lock-closed" size={64} color="#3f3f46" />
+        <Text style={{ color: '#fff', fontSize: 20, fontWeight: '700', marginTop: 16 }}>This content is unavailable</Text>
+        <Text style={{ color: '#6d7382', fontSize: 14, marginTop: 8, textAlign: 'center', paddingHorizontal: 40 }}>You have blocked this user or they have blocked you.</Text>
+      </View>
+    );
+  }
+
   if (loading) return <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color="#ef4444" /></View>;
   if (!profile) return <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#fff' }}>Profile not found</Text></View>;
 
-  // Respect the hide_profile_pic toggle directly
   const canSeeAvatar = isMe || !profile.hide_profile_pic;
   const avatarUrl = canSeeAvatar ? (profile.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${profile.full_name}`) : null;
   const totalFollowers = (counts.realFollowers || 0) + (profile.displayed_follower_count || 0);
+  const isFollowing = following && followStatus === 'accepted';
+  const canSeeContent = isMe || isFollowing;
+
   const details = [
     profile.faculty && { icon: 'school-outline', label: 'Faculty', value: profile.faculty },
     profile.course && { icon: 'book-outline', label: 'Course', value: profile.course },
@@ -387,11 +412,9 @@ export default function ProfileScreen({ route, navigation }: any) {
           {isMe && myShareLink && (
             <View style={{ paddingHorizontal: 20, marginBottom: 20 }}>
               <Text style={styles.sectionHeader}>MY SHARE LINK</Text>
-              <TouchableOpacity 
+              <TouchableOpacity
                 style={{ backgroundColor: '#1f1f1f', padding: 16, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
-                onPress={() => {
-                  Share.share({ message: `Check out my profile on LU Connect! ${myShareLink}` });
-                }}
+                onPress={() => { Share.share({ message: `Check out my profile on LU Connect! ${myShareLink}` }); }}
               >
                 <Text style={{ color: '#ef4444', fontSize: 14, fontWeight: '600' }} numberOfLines={1}>{myShareLink}</Text>
                 <Ionicons name="copy-outline" size={20} color="#fff" />
@@ -400,8 +423,8 @@ export default function ProfileScreen({ route, navigation }: any) {
           )}
 
           {!isMe && (
-            <TouchableOpacity 
-              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#1f1f1f', marginHorizontal: 20, marginBottom: 20, paddingVertical: 14, borderRadius: 12, gap: 8 }} 
+            <TouchableOpacity
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#1f1f1f', marginHorizontal: 20, marginBottom: 20, paddingVertical: 14, borderRadius: 12, gap: 8 }}
               onPress={shareProfile}
             >
               <Ionicons name="share-outline" size={20} color="#fff" />

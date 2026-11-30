@@ -6,20 +6,26 @@ import { useQuery } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
+import { useBlockedUsers } from '../hooks/useBlockedUsers';
 import VerifiedBadge from '../components/VerifiedBadge';
 import { PremiumAvatar } from '../components/PremiumBadge';
 
 const RECENT_KEY = 'lu:recent-searches';
 const TABS = ['people', 'posts', 'groups', 'events'];
 
-async function runSearch(tab: string, q: string, myId: string) {
+async function runSearch(tab: string, q: string, myId: string, blockedIds: Set<string>) {
   const term = (q || '').trim();
   if (!term && tab !== 'people') return [];
   if (tab === 'people') {
-    let req = supabase.from('profiles').select('id, full_name, avatar_url, faculty, course, is_verified, is_bot, subscription_tier').neq('id', myId || '00000000-0000-0000-0000-000000000000').eq('is_bot', false).limit(50);
+    let req = supabase.from('public_profiles').select('id, full_name, avatar_url, faculty, course, is_verified, is_bot, subscription_tier').neq('id', myId || '00000000-0000-0000-0000-000000000000').eq('is_bot', false).limit(50);
+    // Note: We will filter the results client-side to ensure blocked users are excluded
+    
     if (term) req = req.ilike('full_name', `%${term}%`);
     else req = req.order('last_seen', { ascending: false, nullsFirst: false });
     const { data } = await req;
+    if (!data) return [];
+    // Exclude blocked users from search results
+    return data.filter((p: any) => !blockedIds.has(p.id));
     return data || [];
   }
   if (tab === 'posts') {
@@ -41,6 +47,7 @@ export default function SearchScreen({ navigation }: any) {
   const { profile } = useAuth();
   const myId = profile?.id || null;
   const insets = useSafeAreaInsets();
+  const { blockedIds } = useBlockedUsers();
   const [q, setQ] = useState('');
   const [tab, setTab] = useState('people');
   const [debounced, setDebounced] = useState('');
@@ -50,10 +57,10 @@ export default function SearchScreen({ navigation }: any) {
   useEffect(() => { const t = setTimeout(() => setDebounced(q.trim()), 250); return () => clearTimeout(t); }, [q]);
 
   const searchQuery = useQuery({
-    queryKey: ['search', tab, debounced, myId],
+    queryKey: ['search', tab, debounced, myId, blockedIds.size],
     enabled: debounced.length > 0 || tab === 'people',
     staleTime: 30000,
-    queryFn: async () => { if (debounced) saveRecent(debounced); return runSearch(tab, debounced, myId); },
+    queryFn: async () => { if (debounced) saveRecent(debounced); return runSearch(tab, debounced, myId, blockedIds); },
   });
 
   const results = searchQuery.data || [];

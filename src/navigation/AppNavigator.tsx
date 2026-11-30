@@ -60,6 +60,7 @@ import SecurityQuestionsScreen from '../screens/SecurityQuestionsScreen';
 
 import MenuScreen from '../screens/MenuScreen';
 import ConnectionsScreen from '../screens/ConnectionsScreen';
+import BlockedChatScreen from '../screens/BlockedChatScreen';
 import SavedScreen from '../screens/SavedScreen';
 import AIAssistantScreen from '../screens/AIAssistantScreen';
 import EventsScreen from '../screens/EventsScreen';
@@ -363,6 +364,7 @@ export default function AppNavigator() {
             <Stack.Screen name="AcademicLevelPicker" component={AcademicLevelPickerScreen} options={{ presentation: 'modal' }} />
             <Stack.Screen name="NotificationList" component={NotificationListScreen} />
             <Stack.Screen name="Conversation" component={ConversationScreen} />
+            <Stack.Screen name="BlockedChat" component={BlockedChatScreen} />
             <Stack.Screen name="ChatInfoScreen" component={ChatInfoScreen} />
             <Stack.Screen name="ThemeCustomizerScreen" component={ThemeCustomizerScreen} options={{ presentation: 'modal' }} />
             <Stack.Screen name="GroupDetail" component={GroupDetailScreen} />

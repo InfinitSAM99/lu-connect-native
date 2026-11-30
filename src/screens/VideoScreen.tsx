@@ -14,6 +14,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect } from '@react-navigation/native';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
+import { useBlockedUsers } from '../hooks/useBlockedUsers';
 
 const { height: SCREEN_H } = Dimensions.get('window');
 
@@ -26,6 +27,7 @@ function formatNumber(num: number) {
 
 function ReelItem({ item, isActive, navigation, onVideoEnd, onOpenComments, hasViewed, setHasViewed, onUpdateComments }: any) {
   const { profile } = useAuth();
+  const { blockedIds } = useBlockedUsers();
   const queryClient = useQueryClient();
 
   const [liked, setLiked] = useState<boolean>(!!item.is_liked);
@@ -273,6 +275,7 @@ function CommentDrawer({ isVisible, onClose, reel, profile, onUpdateComments }: 
 
 export default function VideoScreen({ navigation }: any) {
   const { profile } = useAuth();
+  const { blockedIds } = useBlockedUsers();
   const insets = useSafeAreaInsets();
   const [activeIndex, setActiveIndex] = useState(0);
   const [hasViewed, setHasViewed] = useState<any>({});
@@ -291,7 +294,7 @@ export default function VideoScreen({ navigation }: any) {
         
       if (error) console.error('[reels] load FAILED:', error.code, error.message);
 
-      return (data || []).map((reel: any) => {
+      return (data || []).filter((reel: any) => !blockedIds.has(reel.user_id)).map((reel: any) => {
         const reactions = reel.reel_reactions || [];
         const likesCount = reactions.filter((r: any) => r.reaction_type === 'up').length;
         const myReaction = reactions.find((r: any) => r.user_id === profile.id);

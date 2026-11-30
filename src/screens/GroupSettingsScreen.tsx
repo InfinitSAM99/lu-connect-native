@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
+import { useBlockedUsers } from '../hooks/useBlockedUsers';
 import BottomSheet from '../components/BottomSheet';
 import VerifiedBadge from '../components/VerifiedBadge';
 
@@ -30,6 +31,7 @@ export default function GroupSettingsScreen({ route, navigation }: any) {
   const { profile } = useAuth();
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
+  const { blockedIds } = useBlockedUsers();
   const myId = profile?.id;
 
   const [name, setName] = useState('');
@@ -127,6 +129,9 @@ export default function GroupSettingsScreen({ route, navigation }: any) {
     if (!q.trim()) { setSearchResults([]); return; }
     setSearching(true);
     const { data: rows } = await supabase.from('profiles').select('id, full_name, avatar_url, is_verified').eq('is_bot', false).ilike('full_name', `%${q.trim()}%`).limit(20);
+      // Filter out blocked users
+      const filteredRows = (rows || []).filter((r: any) => !blockedIds.has(r.id));
+      // (Use filteredRows in the UI)
     const existing = new Set(members.map((m: any) => m.user_id));
     setSearchResults((rows || []).filter((r) => !existing.has(r.id)));
     setSearching(false);

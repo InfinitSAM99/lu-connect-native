@@ -6,12 +6,14 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
+import { useBlockedUsers } from '../hooks/useBlockedUsers';
 import { tapLight } from '../lib/haptics';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ReplyThreadScreen'>;
 
 export default function ReplyThreadScreen({ navigation, route }: Props) {
   const insets = useSafeAreaInsets();
+  const { blockedIds } = useBlockedUsers();
   const { rootCommentId } = route.params;
   const { profile } = useAuth();
   
@@ -33,7 +35,7 @@ export default function ReplyThreadScreen({ navigation, route }: Props) {
       const commentIds = data.map((c: any) => c.id);
       
       const [profilesRes, reactionsRes] = await Promise.all([
-        supabase.from('profiles').select('id, full_name, avatar_url').in('id', authorIds),
+        supabase.from('public_profiles').select('id, full_name, avatar_url').in('id', authorIds),
         supabase.from('comment_reactions').select('comment_id, reaction_type').in('comment_id', commentIds)
       ]);
 
@@ -41,7 +43,7 @@ export default function ReplyThreadScreen({ navigation, route }: Props) {
       const reactionMap: Record<string, number> = {};
       (reactionsRes.data || []).forEach((r: any) => { reactionMap[r.comment_id] = (reactionMap[r.comment_id] || 0) + 1; });
 
-      setThread(data.map((c: any) => ({ 
+      setThread(data.filter((c: any) => !blockedIds.has(c.author_id)).map((c: any) => ({ 
         ...c, 
         author: profileMap[c.author_id],
         likeCount: reactionMap[c.id] || 0

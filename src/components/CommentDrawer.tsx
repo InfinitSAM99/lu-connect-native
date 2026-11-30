@@ -7,6 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Clipboard from 'expo-clipboard';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
+import { useBlockedUsers } from '../hooks/useBlockedUsers';
 import { tapLight, tapHeavy } from '../lib/haptics';
 import ReactionPicker from './comments/ReactionPicker';
 
@@ -15,6 +16,7 @@ const EMOJIS = ['❤️', '🙌', '🔥', '👏', '😢', '😍', '😮', '😂'
 export default function CommentDrawer({ post, onClose, onPostUpdate }: { post: any; onClose: () => void; onPostUpdate?: (postId: string, updates: any) => void }) {
   const { profile } = useAuth();
   const insets = useSafeAreaInsets();
+  const { blockedIds } = useBlockedUsers();
   const navigation = useNavigation();
   
   const [comments, setComments] = useState<any[]>([]);
@@ -108,7 +110,7 @@ export default function CommentDrawer({ post, onClose, onPostUpdate }: { post: a
       const query = match[1];
       setMentionSearch(query);
       if (query.length > 0) {
-        const { data } = await supabase.from('profiles').select('id, full_name, avatar_url').ilike('full_name', `%${query}%`).limit(5);
+        const { data } = await supabase.from('public_profiles').select('id, full_name, avatar_url').ilike('full_name', `%${query}%`).limit(5);
         setMentionResults(data || []);
       } else {
         setMentionResults([]);
@@ -340,7 +342,7 @@ export default function CommentDrawer({ post, onClose, onPostUpdate }: { post: a
                   <Text style={{ color: '#6d7382', textAlign: 'center', fontSize: 15 }}>No comments yet.</Text>
                 </View>
               ) : (
-                topLevel.map((c) => {
+                topLevel.filter((c: any) => !blockedIds.has(c.author_id)).map((c) => {
                   const replies = repliesByParent[c.id] || [];
                   return (
                     <View key={c.id} style={{ marginBottom: 16 }}>

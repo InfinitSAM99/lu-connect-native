@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
+import { useBlockedUsers } from '../hooks/useBlockedUsers';
 import TopBar from '../components/TopBar';
 import VerifiedBadge from '../components/VerifiedBadge';
 
@@ -32,7 +33,7 @@ async function loadNotifications(userId: string) {
   const botIds = new Set();
 
   if (actorIds.length > 0) {
-    const { data: actors } = await supabase.from('profiles').select('id, full_name, avatar_url, is_broadcast_only, is_bot').in('id', actorIds);
+    const { data: actors } = await supabase.from('public_profiles').select('id, full_name, avatar_url, is_broadcast_only, is_bot').in('id', actorIds);
     (actors || []).forEach((a) => {
       if (a.is_bot) botIds.add(a.id);
       else actorMap[a.id] = a;
@@ -46,6 +47,7 @@ export default function NotificationsScreen({ navigation }: any) {
   const { profile } = useAuth();
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
+  const { blockedIds } = useBlockedUsers();
   
   const [errMsg, setErrMsg] = useState('');
   const queryKey = ['notifications', profile?.id];

@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ThumbsUp, ThumbsDown } from 'lucide-react-native';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
+import { useBlockedUsers } from '../hooks/useBlockedUsers';
 import { useNavigation } from '@react-navigation/native';
 import VerifiedBadge from './VerifiedBadge';
 import { tapLight, tapHeavy } from '../lib/haptics';
@@ -41,6 +42,7 @@ function renderTextWithMentions(text: string) {
 export default function PostCard({ post, onUpdate, onCommentOpen, onMenu, onPress }: any) {
   const navigation = useNavigation();
   const { profile } = useAuth();
+  const { blockedIds } = useBlockedUsers();
   const isAnon = !!post?.is_anonymous;
   const author = isAnon ? { id: null, full_name: 'Anonymous Student', avatar_url: null, is_verified: false } : post?.profiles;
   const media = post?.post_media || [];
@@ -156,6 +158,19 @@ export default function PostCard({ post, onUpdate, onCommentOpen, onMenu, onPres
   const mediaCount = media.length;
   const gridItemSize = (SCREEN_W - 4) / 2;
 
+  const isBlocked = !isAnon && post.author_id && blockedIds.has(post.author_id);
+
+  if (isBlocked) {
+    return (
+      <View style={styles.card}>
+        <View style={{ padding: 24, alignItems: 'center' }}>
+          <Ionicons name="lock-closed" size={32} color="#3f3f46" />
+          <Text style={{ color: '#6d7382', marginTop: 8, fontWeight: '600' }}>This content is unavailable</Text>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.card}>
       <View style={styles.header}>
@@ -168,11 +183,11 @@ export default function PostCard({ post, onUpdate, onCommentOpen, onMenu, onPres
               <Ionicons name="eye-off" size={20} color="#a855f7" />
             </View>
           ) : (
-            <Image source={{ uri: author?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${author?.full_name || 'U'}` }} style={styles.avatar} />
+            <Image source={{ uri: author?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${(author?.full_name || 'LU Connect User') || 'U'}` }} style={styles.avatar} />
           )}
           <View style={{ flex: 1, marginLeft: 10 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Text style={styles.name}>{isAnon ? 'Anonymous' : (author?.full_name || 'Student')}</Text>
+              <Text style={styles.name}>{isAnon ? 'Anonymous' : ((author?.full_name || 'LU Connect User') || 'Student')}</Text>
               {author?.is_verified && <VerifiedBadge size={14} />}
               {author?.is_broadcast_only && <Ionicons name="megaphone" size={14} color="#ef4444" style={{ marginLeft: 2 }} />}
             </View>

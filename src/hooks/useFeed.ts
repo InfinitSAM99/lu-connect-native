@@ -70,7 +70,13 @@ async function fetchFeedData(myId: string, universityId?: string | null) {
       .map((b: any) => b.post_id)
   );
 
-  const enriched = await enrichPosts(postsRes.data || [], myId);
+  const blockedIds = new Set<string>();
+  (blockedRes.data || []).forEach((b: any) => {
+    blockedIds.add(b.blocker_id === myId ? b.blocked_id : b.blocker_id);
+  });
+
+  const filteredPosts = (postsRes.data || []).filter((p: any) => !blockedIds.has(p.author_id));
+  const enriched = await enrichPosts(filteredPosts, myId);
   return { posts: enriched, friendIds, boostedIds };
 }
 
