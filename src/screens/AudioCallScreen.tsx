@@ -224,6 +224,15 @@ function ActiveCallView({ otherUser, onEndCall, avatarUrl, pulseScale, pulseOpac
         <Text style={[styles.statusText, { color: '#22c55e' }]}>
           {formatDuration(callDuration)}
         </Text>
+        
+        {/* 🔒 E2EE BADGE */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, backgroundColor: 'rgba(34,197,94,0.15)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20 }}>
+          <Ionicons name="lock-closed" size={14} color="#22c55e" />
+          <Text style={{ color: '#22c55e', fontSize: 12, fontWeight: '600', marginLeft: 6 }}>
+            End-to-end encrypted
+          </Text>
+        </View>
+        
       </View>
 
       <View style={styles.controls}>
