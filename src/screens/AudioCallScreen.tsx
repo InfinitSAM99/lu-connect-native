@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, Image, Animated, Easing, Aler
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { LiveKitRoom, AudioSession, useRoomContext, useLocalParticipant } from '@livekit/react-native';
+import { LiveKitRoom, AudioSession, useRoomContext, useLocalParticipant, useRNE2EEManager } from '@livekit/react-native';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { tapLight, tapHeavy } from '../lib/haptics';
@@ -20,6 +20,7 @@ export default function AudioCallScreen({ route, navigation }: any) {
   const [callId, setCallId] = useState(initialCallId);
   const [livekitToken, setLivekitToken] = useState<string | null>(null);
   const [livekitUrl, setLivekitUrl] = useState<string | null>(null);
+  const [sharedKey, setSharedKey] = useState<string | null>(null);
 
   const pulseAnim = useRef(new Animated.Value(0)).current;
 
@@ -96,6 +97,7 @@ export default function AudioCallScreen({ route, navigation }: any) {
         if (data?.token) {
           setLivekitToken(data.token);
           setLivekitUrl(data.url || 'wss://your-livekit-server-url');
+          setSharedKey(data.sharedKey);
         } else {
           Alert.alert('Error', 'Failed to get LiveKit token');
         }
@@ -135,6 +137,8 @@ export default function AudioCallScreen({ route, navigation }: any) {
 
   // If we have a token and the call is active, connect to LiveKit
   if (callStatus === 'active' && livekitToken && livekitUrl) {
+    const e2eeManager = sharedKey ? useRNE2EEManager({ sharedKey, dataChannelEncryption: true }) : undefined;
+
     return (
       <LiveKitRoom
         token={livekitToken}
@@ -142,6 +146,7 @@ export default function AudioCallScreen({ route, navigation }: any) {
         connect={true}
         audio={true}
         video={false}
+        options={{ e2ee: e2eeManager }}
       >
         <ActiveCallView
           otherUser={otherUser}
