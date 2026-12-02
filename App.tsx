@@ -1,10 +1,8 @@
 import './src/lib/cryptoPolyfill';
 import { registerGlobals } from '@livekit/react-native';
-
-// Initialize WebRTC Globals
 registerGlobals();
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Linking, ActivityIndicator, TouchableOpacity } from 'react-native';
+import { View, Linking } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
@@ -40,10 +38,7 @@ function PushNotificationManager() {
   const { profile } = useAuth();
 
   useEffect(() => {
-    if (profile?.id) {
-      console.log('Requesting Push Notification Token for:', profile.id);
-      initPushNotifications(profile.id);
-    }
+    if (profile?.id) initPushNotifications(profile.id);
   }, [profile?.id]);
 
   useEffect(() => {
@@ -52,69 +47,38 @@ function PushNotificationManager() {
       const userText = response.userText;
       const data = response.notification.request.content.data;
 
-      // 1. Handle Quick Reply
       if (actionId === 'reply' && userText) {
-        console.log('Reply from notification:', userText);
         const receiverId = data?.referenceId;
-
         if (receiverId) {
           const { data: authData } = await supabase.auth.getUser();
           const senderId = authData?.user?.id;
-
           if (senderId) {
             await supabase.from('messages').insert({
-              sender_id: senderId,
-              receiver_id: receiverId,
-              content: userText,
+              sender_id: senderId, receiver_id: receiverId, content: userText,
             });
           }
         }
-        return; // Stop processing deep links if we just replied
+        return;
       }
 
-      // 2. Handle Deep Links (Expanded for all notification types)
       if (navigationRef.isReady()) {
         if (data?.link) {
           const link = String(data.link);
-          
-          if (link.startsWith('/post/') || link.startsWith('/posts/')) {
-            navigationRef.navigate('PostDetail', { id: link.replace(/\/posts?\//, '') });
-          } 
-          else if (link.startsWith('/chat/')) {
-            navigationRef.navigate('Conversation', { id: link.replace('/chat/', '') });
-          }
-          else if (link.startsWith('/profile/')) {
-            navigationRef.navigate('Profile', { id: link.replace('/profile/', '') });
-          }
-          else if (link.startsWith('/group/')) {
-            navigationRef.navigate('GroupDetail', { id: link.replace('/group/', '') });
-          }
-          else if (link.startsWith('/event/')) {
-            navigationRef.navigate('EventDetail', { id: link.replace('/event/', '') });
-          }
-          else if (link === '/marketplace') {
-            navigationRef.navigate('Marketplace');
-          }
-          else if (link === '/announcements') {
-            navigationRef.navigate('Announcements');
-          }
-          else if (link === '/notifications') {
-            navigationRef.navigate('Notifications');
-          }
-          else if (link === '/' && (data?.type === 'account' || data?.type === 'report_update')) {
-            navigationRef.navigate('Notifications');
-          }
+          if (link.startsWith('/post/') || link.startsWith('/posts/')) navigationRef.navigate('PostDetail', { id: link.replace(/\/posts?\//, '') });
+          else if (link.startsWith('/chat/')) navigationRef.navigate('Conversation', { id: link.replace('/chat/', '') });
+          else if (link.startsWith('/profile/')) navigationRef.navigate('Profile', { id: link.replace('/profile/', '') });
+          else if (link.startsWith('/group/')) navigationRef.navigate('GroupDetail', { id: link.replace('/group/', '') });
+          else if (link.startsWith('/event/')) navigationRef.navigate('EventDetail', { id: link.replace('/event/', '') });
+          else if (link === '/marketplace') navigationRef.navigate('Marketplace');
+          else if (link === '/announcements') navigationRef.navigate('Announcements');
+          else if (link === '/notifications') navigationRef.navigate('Notifications');
+          else if (link === '/' && (data?.type === 'account' || data?.type === 'report_update')) navigationRef.navigate('Notifications');
           return;
         }
-
-        // Fallback for Chat Messages sent via NTFY if link is missing
         if (data?.type === 'chat' || data?.tags?.includes('chat')) {
-          if (data?.referenceId) {
-            navigationRef.navigate('Conversation', { id: data.referenceId });
-          } else {
-            navigationRef.navigate('Messages');
-          }
-        } 
+          if (data?.referenceId) navigationRef.navigate('Conversation', { id: data.referenceId });
+          else navigationRef.navigate('Messages');
+        }
       }
     });
     return () => subscription.remove();
@@ -123,45 +87,26 @@ function PushNotificationManager() {
   return null;
 }
 
-// Handle Notifee background actions
-notifee.onBackgroundEvent(async ({ type, detail }) => {
-  const { notification, pressAction } = detail;
-
-  if (type === EventType.ACTION_PRESS && notification?.data) {
-    if (pressAction?.id === 'answer') {
-      // Navigate to call screen when app opens
-      const data = notification.data;
-      // Use setTimeout to wait for navigation to be ready if app was cold started
-      setTimeout(() => {
-        if (navigationRef.isReady()) {
-          navigationRef.navigate('AudioCallScreen', {
-            callId: data.callId,
-            isIncoming: true,
-            otherUser: { 
-              id: data.callerId, 
-              full_name: data.callerName,
-              avatar_url: data.callerAvatar 
-            },
-          });
-        }
-      }, 1000);
-    } else if (pressAction?.id === 'decline') {
-      await supabase.from('active_calls').update({ status: 'declined' }).eq('id', notification.data.callId);
-    }
-    await notifee.cancelNotification(notification.id);
-  }
-});
-
-// Handle Notifee actions (Answer/Decline) when app is in background
+// SINGLE notifee background handler — handles both answer-nav and decline
 notifee.onBackgroundEvent(async ({ type, detail }) => {
   const { notification, pressAction } = detail;
   if (!notification?.data) return;
 
   if (type === EventType.ACTION_PRESS) {
+    const data = notification.data;
     if (pressAction?.id === 'answer') {
-      await supabase.from('active_calls').update({ status: 'accepted' }).eq('id', notification.data.callId);
+      await supabase.from('active_calls').update({ status: 'accepted' }).eq('id', data.callId);
+      setTimeout(() => {
+        if (navigationRef.isReady()) {
+          navigationRef.navigate('AudioCallScreen', {
+            callId: data.callId,
+            isIncoming: true,
+            otherUser: { id: data.callerId, full_name: data.callerName, avatar_url: data.callerAvatar },
+          });
+        }
+      }, 1000);
     } else if (pressAction?.id === 'decline') {
-      await supabase.from('active_calls').update({ status: 'declined' }).eq('id', notification.data.callId);
+      await supabase.from('active_calls').update({ status: 'declined' }).eq('id', data.callId);
     }
     await notifee.cancelNotification(notification.id);
   }
@@ -171,7 +116,6 @@ export default function App() {
   const [isAppLocked, setIsAppLocked] = useState(false);
   const [checkingLock, setCheckingLock] = useState(true);
 
-  // Handle Notifee actions when app is in FOREGROUND
   useEffect(() => {
     return notifee.onForegroundEvent(({ type, detail }) => {
       const { notification, pressAction } = detail;
@@ -182,10 +126,10 @@ export default function App() {
           navigationRef.navigate('AudioCallScreen', {
             callId: notification.data.callId,
             isIncoming: true,
-            otherUser: { 
-              id: notification.data.callerId, 
+            otherUser: {
+              id: notification.data.callerId,
               full_name: notification.data.callerName,
-              avatar_url: notification.data.callerAvatar 
+              avatar_url: notification.data.callerAvatar,
             },
           });
         } else if (pressAction?.id === 'decline') {
@@ -201,19 +145,16 @@ export default function App() {
       const url = event.url;
       if (!url) return;
 
-      // 1. Handle Incoming Call from NTFY
       if (url.includes('auth-callback') && url.includes('callId=')) {
         const query = url.split('?')[1];
         const params = new URLSearchParams(query);
         const callId = params.get('callId');
         const callerId = params.get('callerId');
-
         if (callId && callerId) {
           const { data: callerProfile } = await supabase.from('profiles').select('id, full_name, avatar_url').eq('id', callerId).single();
           if (navigationRef.isReady()) {
             navigationRef.navigate('AudioCallScreen', {
-              callId: callId,
-              isIncoming: true,
+              callId, isIncoming: true,
               otherUser: callerProfile || { id: callerId, full_name: 'Unknown' },
             });
           }
@@ -221,31 +162,23 @@ export default function App() {
         return;
       }
 
-      // 2. Handle Auth Callback from Web Login
       if (url.includes('auth-callback')) {
         const params = new URLSearchParams(url.split('#')[1]);
         const accessToken = params.get('access_token');
         const refreshToken = params.get('refresh_token');
-
         if (accessToken && refreshToken) {
           try {
             await AsyncStorage.removeItem('lu:cachedProfile');
             await AsyncStorage.removeItem('lu:cachedUser');
-            
             await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
-          } catch (e) {
-            console.error('Auth callback error:', e);
-          }
+          } catch (e) { console.error('Auth callback error:', e); }
         }
-        return; // Stop processing navigation for auth links
+        return;
       }
 
-      // 3. Handle Standard Deep Links (Browser Links)
       if (!navigationRef.isReady()) return;
-
       const path = url.replace('https://luconnect.app', '').replace('luconnect://', '');
       const parts = path.split('/').filter(Boolean);
-
       if (parts[0] === 'profile' && parts[1]) navigationRef.navigate('Profile', { id: parts[1] });
       else if (parts[0] === 'reel' && parts[1]) navigationRef.navigate('Video', { startReelId: parts[1] });
       else if (parts[0] === 'post' && parts[1]) navigationRef.navigate('PostDetail', { id: parts[1] });

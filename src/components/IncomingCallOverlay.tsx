@@ -36,6 +36,20 @@ export default function IncomingCallOverlay() {
     }
   }, [visible]);
 
+  // 30-second timeout: Auto-decline if caller drops or no one answers
+  useEffect(() => {
+    let timeout: any;
+    if (visible && caller?.callId) {
+      timeout = setTimeout(async () => {
+        console.log('Call timed out after 30s - marking as missed');
+        await supabase.from('active_calls').update({ status: 'missed' }).eq('id', caller.callId);
+        ringtonePlayer.pause();
+        setIncomingCall(false, null);
+      }, 30000); // 30 seconds
+    }
+    return () => clearTimeout(timeout);
+  }, [visible, caller?.callId]);
+
   if (!visible || !caller) return null;
 
   const avatarUrl = caller?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${caller?.full_name || 'User'}`;
@@ -63,7 +77,7 @@ export default function IncomingCallOverlay() {
     <Modal visible={visible} transparent={true} animationType="none" presentationStyle="overFullScreen" statusBarTranslucent>
       <Animated.View style={[styles.container, { paddingTop: insets.top + 20, transform: [{ translateY: slideAnim }] }]}>
         <LinearGradient colors={['rgba(239,68,68,0.95)', '#000000', '#000000']} style={StyleSheet.absoluteFillObject} />
-        
+
         <View style={styles.topBranding}>
           <LULogo size={32} animate={false} />
           <Text style={styles.brandTitle}>LU CALL</Text>

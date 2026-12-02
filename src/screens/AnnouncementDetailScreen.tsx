@@ -5,16 +5,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // Helper function to parse text and style links
 const renderTextWithLinks = (text: string) => {
-  // Regex to find URLs
+  if (!text) return null;
   const urlRegex = /(https?:\/\/[^\s]+)/g;
   const parts = text.split(urlRegex);
-
+  
   return parts.map((part, index) => {
     if (part.match(urlRegex)) {
       return (
-        <Text 
-          key={index} 
-          style={styles.linkText} 
+        <Text
+          key={index}
+          style={styles.linkText}
           onPress={() => Linking.openURL(part)}
         >
           {part}
@@ -29,6 +29,11 @@ export default function AnnouncementDetailScreen({ route, navigation }: any) {
   const { announcement } = route.params;
   const insets = useSafeAreaInsets();
 
+  // 🚀 THE FIX: Check if it's a user post with an image, otherwise fallback to Admin Logo
+  const imageSource = announcement.image_url 
+    ? { uri: announcement.image_url } 
+    : require('../../assets/images/infinit_logo.png');
+
   return (
     <View style={{ flex: 1, backgroundColor: '#000' }}>
       {/* HEADER */}
@@ -42,9 +47,9 @@ export default function AnnouncementDetailScreen({ route, navigation }: any) {
 
       <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
         {/* BIG IMAGE */}
-        <Image 
-          source={require('../../assets/images/infinit_logo.png')} 
-          style={styles.heroImage} 
+        <Image
+          source={imageSource}
+          style={styles.heroImage}
           resizeMode="cover"
         />
 
@@ -56,7 +61,7 @@ export default function AnnouncementDetailScreen({ route, navigation }: any) {
           )}
 
           <Text style={styles.title}>{announcement.title}</Text>
-          
+
           <View style={styles.metaRow}>
             <Text style={styles.author}>{announcement.profiles?.full_name || 'Admin'}</Text>
             <Text style={styles.date}>{new Date(announcement.published_at).toLocaleDateString()}</Text>
@@ -82,15 +87,15 @@ const styles = StyleSheet.create({
   content: { padding: 24 },
   pinnedBadge: { alignSelf: 'flex-start', backgroundColor: '#ef4444', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, marginBottom: 12 },
   pinnedText: { color: '#fff', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
-  
+
   title: { fontSize: 26, fontWeight: '800', color: '#fff', lineHeight: 34, marginBottom: 12 },
-  
+
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 24 },
   author: { fontSize: 14, color: '#ef4444', fontWeight: '700' },
   date: { fontSize: 13, color: '#6d7382' },
 
   bodyText: { fontSize: 16, color: '#aab0bd', lineHeight: 26 },
-  
+
   // The blue link style
   linkText: { color: '#3b82f6', textDecorationLine: 'underline', fontWeight: '600' },
 });

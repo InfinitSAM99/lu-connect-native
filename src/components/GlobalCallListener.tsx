@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { useCallStore } from '../lib/globalState';
@@ -19,9 +19,8 @@ export default function GlobalCallListener() {
         async (payload) => {
           const { caller_id, receiver_id, id } = payload.new;
 
-          // 1. If I am the caller, navigate to the call screen immediately
+          // Outgoing: caller navigates to call screen
           if (caller_id === profile.id) {
-            console.log('📞 Outgoing call started, navigating...');
             const { data: receiverProfile } = await supabase
               .from('profiles')
               .select('id, full_name, avatar_url')
@@ -38,10 +37,8 @@ export default function GlobalCallListener() {
             return;
           }
 
-          // 2. If I am the receiver, trigger the incoming call store
+          // Incoming: ONLY show overlay. Overlay owns navigation on accept.
           if (receiver_id === profile.id) {
-            console.log('🔥 DB Trigger: Incoming call received!', payload);
-
             const { data: callerProfile } = await supabase
               .from('profiles')
               .select('id, full_name, avatar_url')
@@ -49,19 +46,7 @@ export default function GlobalCallListener() {
               .single();
 
             if (callerProfile) {
-              setIncomingCall(true, {
-                ...callerProfile,
-                callId: id
-              });
-
-              // Optionally, auto-navigate to the AudioCall screen
-              if (navigationRef.isReady()) {
-                 navigationRef.navigate('AudioCallScreen', {
-                  callId: id,
-                  isIncoming: true,
-                  otherUser: callerProfile,
-                });
-              }
+              setIncomingCall(true, { ...callerProfile, callId: id });
             }
           }
         }
@@ -70,9 +55,7 @@ export default function GlobalCallListener() {
         console.log('GlobalCallListener Status:', status);
       });
 
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return () => { supabase.removeChannel(channel); };
   }, [profile?.id]);
 
   return null;
