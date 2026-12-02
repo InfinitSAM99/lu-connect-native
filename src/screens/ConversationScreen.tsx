@@ -262,16 +262,14 @@ export default function ConversationScreen({ route, navigation }: any) {
           return { ...old, messages: old.messages.filter((m: any) => m.id !== payload.old.id) };
         });
       }
-    });
-    const timer = setTimeout(() => ch.subscribe(), 100);
+    }).subscribe();
     const profileCh = supabase.channel(`profile-${other?.id}`).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${other?.id}` }, (payload) => {
       queryClient.setQueryData(queryKey, (old: any) => {
         if (!old) return old;
         return { ...old, other: { ...old.other, ...payload.new } };
       });
-    });
-    const profileTimer = setTimeout(() => profileCh.subscribe(), 100);
-    return () => { clearTimeout(timer); clearTimeout(profileTimer); supabase.removeChannel(ch); supabase.removeChannel(profileCh); };
+    }).subscribe();
+    return () => { supabase.removeChannel(ch); supabase.removeChannel(profileCh); };
   }, [id, myId, queryClient, queryKey, other?.id]);
 
   const lastMsgId = messages.length > 0 ? messages[messages.length - 1].id : null;

@@ -3,7 +3,8 @@ import { View, Text, StyleSheet, TouchableOpacity, Image, Animated, Easing, Aler
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { LiveKitRoom, AudioSession, useRoomContext, useLocalParticipant, useRNE2EEManager } from '@livekit/react-native';
+import { LiveKitRoom, AudioSession, useLocalParticipant, useRNE2EEManager } from '@livekit/react-native';
+import { useAudioPlayer } from 'expo-audio';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { tapLight, tapHeavy } from '../lib/haptics';
@@ -24,6 +25,9 @@ export default function AudioCallScreen({ route, navigation }: any) {
 
   const pulseAnim = useRef(new Animated.Value(0)).current;
 
+  const e2eeManager = useRNE2EEManager(sharedKey ? { sharedKey, dataChannelEncryption: true } : {});
+  const ringtonePlayer = useAudioPlayer(require('../../assets/sounds/samsung.mp3'));
+
   useEffect(() => {
     Animated.loop(
       Animated.timing(pulseAnim, { toValue: 1, duration: 2000, easing: Easing.out(Easing.ease), useNativeDriver: true })
@@ -40,7 +44,15 @@ export default function AudioCallScreen({ route, navigation }: any) {
     };
   }, []);
 
-  // 1. Create the call in DB if it's an outgoing call
+  useEffect(() => {
+    if (isIncoming && callStatus === 'ringing') {
+      ringtonePlayer.loop = true;
+      ringtonePlayer.play();
+    } else {
+      ringtonePlayer.pause();
+    }
+  }, [isIncoming, callStatus]);
+
   useEffect(() => {
     if (!isIncoming && !callId && me?.id && otherUser?.id) {
       const createCall = async () => {
@@ -53,7 +65,6 @@ export default function AudioCallScreen({ route, navigation }: any) {
     }
   }, [isIncoming, callId, me, otherUser]);
 
-  // 2. Listen for the call status to change to 'accepted'
   useEffect(() => {
     if (!callId) return;
     const channel = supabase.channel(`call:${callId}`)
@@ -70,28 +81,19 @@ export default function AudioCallScreen({ route, navigation }: any) {
     return () => { supabase.removeChannel(channel); };
   }, [callId]);
 
-  // 3. When call is active, fetch the LiveKit Token from RENDER
   useEffect(() => {
     if (callStatus !== 'active' || !me?.id || !callId) return;
 
     const fetchToken = async () => {
       try {
         const roomName = `call_${callId}`;
-
         const response = await fetch(`${RENDER_BASE_URL}/livekit-token`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            roomName,
-            participantName: me.id,
-            participantId: me.id,
-          }),
+          body: JSON.stringify({ roomName, participantName: me.id, participantId: me.id }),
         });
 
-        if (!response.ok) {
-          throw new Error(`Server returned ${response.status}`);
-        }
-
+        if (!response.ok) throw new Error(`Server returned ${response.status}`);
         const data = await response.json();
 
         if (data?.token) {
@@ -99,23 +101,19 @@ export default function AudioCallScreen({ route, navigation }: any) {
           setLivekitUrl(data.url || 'wss://your-livekit-server-url');
           setSharedKey(data.sharedKey);
         } else {
-          Alert.alert('Error', 'Failed to get LiveKit token');
+          Alert.alert('Connection Failed', 'Could not get LiveKit token.');
         }
       } catch (e: any) {
-        Alert.alert('Error', e.message);
+        Alert.alert('Connection Failed', e.message);
       }
     };
-
     fetchToken();
   }, [callStatus, me, callId]);
 
-
-
-  // 4. Handle end call
   const handleEndCall = async (finalStatus = 'ended') => {
     tapHeavy();
     setCallStatus('ended');
-    setLivekitToken(null); // Force unmount LiveKitRoom immediately
+    setLivekitToken(null);
     setLivekitUrl(null);
     if (callId) await supabase.from('active_calls').update({ status: finalStatus }).eq('id', callId);
     if (conversationId) {
@@ -123,11 +121,7 @@ export default function AudioCallScreen({ route, navigation }: any) {
       await supabase.from('messages').insert({ conversation_id: conversationId, sender_id: isIncoming ? otherUser.id : me.id, content: callMsg, attachment_type: 'call' });
     }
     setTimeout(() => {
-      if (navigation.canGoBack()) {
-        navigation.goBack();
-      } else {
-        navigation.navigate('Feed'); // Fallback to feed if no history
-      }
+      if (navigation.canGoBack()) { navigation.goBack(); } else { navigation.navigate('Feed'); }
     }, 1000);
   };
 
@@ -135,10 +129,8 @@ export default function AudioCallScreen({ route, navigation }: any) {
   const pulseScale = pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 1.8] });
   const pulseOpacity = pulseAnim.interpolate({ inputRange: [0, 1], outputRange: [0.6, 0] });
 
-  // If we have a token and the call is active, connect to LiveKit
+  // --- CONNECTED STATE (LiveKit) ---
   if (callStatus === 'active' && livekitToken && livekitUrl) {
-    const e2eeManager = sharedKey ? useRNE2EEManager({ sharedKey, dataChannelEncryption: true }) : undefined;
-
     return (
       <LiveKitRoom
         token={livekitToken}
@@ -152,14 +144,12 @@ export default function AudioCallScreen({ route, navigation }: any) {
           otherUser={otherUser}
           onEndCall={() => handleEndCall('ended')}
           avatarUrl={avatarUrl}
-          pulseScale={pulseScale}
-          pulseOpacity={pulseOpacity}
         />
       </LiveKitRoom>
     );
   }
 
-  // Otherwise, show the Ringing / Connecting UI
+  // --- RINGING / CONNECTING STATE ---
   return (
     <View style={[styles.container, { paddingTop: insets.top + 40, paddingBottom: insets.bottom + 40 }]}>
       <LinearGradient colors={['rgba(239,68,68,0.15)', '#000000', '#000000']} style={StyleSheet.absoluteFillObject} />
@@ -173,7 +163,8 @@ export default function AudioCallScreen({ route, navigation }: any) {
         <Text style={styles.name}>{otherUser?.full_name || 'Unknown'}</Text>
         <Text style={[styles.statusText, callStatus === 'active' && { color: '#22c55e' }]}>
           {callStatus === 'ringing' && 'Ringing...'}
-          {callStatus === 'active' && 'Connecting to LiveKit...'}
+          {/* 🔥 FIX: Show "Connecting to LiveKit..." when active but no token yet */}
+          {callStatus === 'active' && !livekitToken && 'Connecting to LiveKit...'}
           {callStatus === 'ended' && 'Call Ended'}
         </Text>
       </View>
@@ -187,8 +178,7 @@ export default function AudioCallScreen({ route, navigation }: any) {
   );
 }
 
-// Sub-component that only renders inside LiveKitRoom
-function ActiveCallView({ otherUser, onEndCall, avatarUrl, pulseScale, pulseOpacity }: any) {
+function ActiveCallView({ otherUser, onEndCall, avatarUrl }: any) {
   const { isMicrophoneEnabled, localParticipant } = useLocalParticipant();
   const [isMuted, setIsMuted] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
@@ -215,26 +205,17 @@ function ActiveCallView({ otherUser, onEndCall, avatarUrl, pulseScale, pulseOpac
     <View style={styles.container}>
       <LinearGradient colors={['rgba(34,197,94,0.15)', '#000000', '#000000']} style={StyleSheet.absoluteFillObject} />
       <View style={styles.topBranding}><LULogo size={36} animate={false} /><Text style={styles.brandTitle}>LU CALL</Text></View>
-
       <View style={styles.header}>
         <View style={{ width: 160, height: 160, justifyContent: 'center', alignItems: 'center' }}>
           <Image source={{ uri: avatarUrl }} style={styles.avatar} />
         </View>
         <Text style={styles.name}>{otherUser?.full_name || 'Unknown'}</Text>
-        <Text style={[styles.statusText, { color: '#22c55e' }]}>
-          {formatDuration(callDuration)}
-        </Text>
-        
-        {/* 🔒 E2EE BADGE */}
+        <Text style={[styles.statusText, { color: '#22c55e' }]}>{formatDuration(callDuration)}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8, backgroundColor: 'rgba(34,197,94,0.15)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20 }}>
           <Ionicons name="lock-closed" size={14} color="#22c55e" />
-          <Text style={{ color: '#22c55e', fontSize: 12, fontWeight: '600', marginLeft: 6 }}>
-            End-to-end encrypted
-          </Text>
+          <Text style={{ color: '#22c55e', fontSize: 12, fontWeight: '600', marginLeft: 6 }}>End-to-end encrypted</Text>
         </View>
-        
       </View>
-
       <View style={styles.controls}>
         <View style={styles.optionRow}>
           <TouchableOpacity style={[styles.optionBtn, isMuted && { backgroundColor: '#fff' }]} onPress={toggleMute}>

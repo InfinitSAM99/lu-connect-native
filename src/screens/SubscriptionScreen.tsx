@@ -15,7 +15,7 @@ import FastButton from '../components/FastButton';
 
 const FEATURES = [
   { icon: 'chatbubbles', title: 'Exclusive Stickers', desc: 'Send custom reactions and stickers' },
-  { icon: 'color-palette', title: 'Custom App Icons', desc: 'Change your icon to stand out' },
+  { icon: 'color-palette', title: 'Custom App Icons', desc: 'Change your icon to stand out', route: 'AppIconScreen' },
   { icon: 'notifications', title: 'Exclusive Ringtones', desc: 'Set custom call sounds for your close friends' },
   { icon: 'pin', title: 'Pin Extra Chats', desc: 'Pin up to 10 conversations to the top' },
   { icon: 'happy', title: 'Default Reactions', desc: 'Choose your default emoji for double-taps' },
@@ -55,13 +55,13 @@ function useCountdown(targetDate: string) {
 export default function SubscriptionScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { profile, reloadProfile } = useAuth();
-  
+
   const [step, setStep] = useState<'plans' | 'wizard' | 'payment' | 'polling' | 'success' | 'failed'>('plans');
   const [selectedPlan, setSelectedPlan] = useState<'core' | 'premium'>('core');
   const [wizardIndex, setWizardIndex] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const pollingRef = useRef<any>(null);
-  
+
   const [coreData, setCoreData] = useState<any>(null);
   const [premiumData, setPremiumData] = useState<any>(null);
   const [loadingPrices, setLoadingPrices] = useState(true);
@@ -77,11 +77,10 @@ export default function SubscriptionScreen({ navigation }: any) {
       if (data) {
         const core = data.find(d => d.plan_key === 'core');
         const premium = data.find(d => d.plan_key === 'premium');
-        
+
         setCoreData(core);
         setPremiumData(premium);
-        
-        // Save to cache for next time
+
         try {
           await AsyncStorage.setItem('@lu_prices', JSON.stringify({ core, premium }));
         } catch (e) {}
@@ -89,7 +88,6 @@ export default function SubscriptionScreen({ navigation }: any) {
       setLoadingPrices(false);
     };
 
-    // Load from cache FIRST (Instant)
     const loadCache = async () => {
       try {
         const cached = await AsyncStorage.getItem('@lu_prices');
@@ -97,13 +95,11 @@ export default function SubscriptionScreen({ navigation }: any) {
           const parsed = JSON.parse(cached);
           if (parsed.core) setCoreData(parsed.core);
           if (parsed.premium) setPremiumData(parsed.premium);
-          setLoadingPrices(false); // Instantly hide skeleton!
+          setLoadingPrices(false);
         }
       } catch (e) {}
     };
     loadCache();
-
-    // Fetch fresh data in background
     fetchPrices();
 
     const channel = supabase.channel('pricing_changes')
@@ -151,7 +147,7 @@ export default function SubscriptionScreen({ navigation }: any) {
 
       setStep('polling');
       let attempts = 0;
-      
+
       pollingRef.current = setInterval(async () => {
         attempts++;
         const { data: freshProfile } = await supabase.from('profiles').select('premium_until').eq('id', profile!.id).single();
@@ -219,22 +215,54 @@ export default function SubscriptionScreen({ navigation }: any) {
           </View>
 
           <Text style={styles.sectionHeader}>YOUR ACTIVE BENEFITS</Text>
+          
+          {/* VERTICAL STEPPER WITH CLICKABLE ROUTES */}
           <View style={{ paddingLeft: 10 }}>
             {FEATURES.map((f, i) => (
-              <View key={i} style={{ flexDirection: 'row' }}>
+              <TouchableOpacity 
+                key={i} 
+                style={{ flexDirection: 'row' }}
+                disabled={!f.route}
+                onPress={() => f.route && navigation.navigate(f.route)}
+                activeOpacity={0.7}
+              >
                 <View style={{ alignItems: 'center', marginRight: 16 }}>
                   <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: '#22c55e', alignItems: 'center', justifyContent: 'center' }}>
                     <Ionicons name="checkmark" size={14} color="#fff" />
                   </View>
                   {i !== FEATURES.length - 1 && <View style={{ width: 2, flex: 1, backgroundColor: '#22c55e', marginVertical: 4 }} />}
                 </View>
-                <View style={{ flex: 1, paddingBottom: 24 }}>
-                  <Text style={{ color: '#fff', fontSize: 16, fontWeight: '700' }}>{f.title}</Text>
-                  <Text style={{ color: '#6d7382', fontSize: 13, marginTop: 4 }}>{f.desc}</Text>
+                <View style={{ flex: 1, paddingBottom: 24, flexDirection: 'row', alignItems: 'center' }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: '#fff', fontSize: 16, fontWeight: '700' }}>{f.title}</Text>
+                    <Text style={{ color: '#6d7382', fontSize: 13, marginTop: 4 }}>{f.desc}</Text>
+                  </View>
+                  {f.route && (
+                    <Ionicons name="chevron-forward" size={20} color="#6d7382" />
+                  )}
                 </View>
-              </View>
+              </TouchableOpacity>
             ))}
           </View>
+
+          {/* QUICK ACTION BUTTON */}
+          <TouchableOpacity 
+            style={{ 
+              flexDirection: 'row', 
+              alignItems: 'center', 
+              justifyContent: 'center', 
+              backgroundColor: '#141414', 
+              padding: 16, 
+              borderRadius: 16, 
+              marginTop: 10,
+              borderWidth: 1,
+              borderColor: '#1f1f1f'
+            }}
+            onPress={() => navigation.navigate('AppIconScreen')}
+          >
+            <Ionicons name="color-palette" size={20} color="#FFD700" style={{ marginRight: 8 }} />
+            <Text style={{ color: '#FFD700', fontSize: 16, fontWeight: '700' }}>Change App Icon</Text>
+          </TouchableOpacity>
         </ScrollView>
       </View>
     );
@@ -260,7 +288,7 @@ export default function SubscriptionScreen({ navigation }: any) {
             <Text style={{ color: '#a1a1aa', fontSize: 15, textAlign: 'center', marginTop: 12, lineHeight: 22 }}>{currentFeature.desc}</Text>
           </View>
           <View style={{ flex: 1 }} />
-          <FastButton 
+          <FastButton
             onPress={() => isLastFeature ? setStep('payment') : setWizardIndex(wizardIndex + 1)}
             style={{ backgroundColor: '#FFD700', padding: 18, borderRadius: 16, alignItems: 'center' }}
           >
@@ -287,7 +315,6 @@ export default function SubscriptionScreen({ navigation }: any) {
         )}
         {step === 'polling' && (
           <>
-            {/* Top Loader handles loading */}
             <Text style={{ color: '#fff', fontSize: 20, fontWeight: '800', marginTop: 24, textAlign: 'center' }}>Waiting for M-Pesa PIN...</Text>
           </>
         )}
@@ -308,7 +335,7 @@ export default function SubscriptionScreen({ navigation }: any) {
     const planData = selectedPlan === 'core' ? coreData : premiumData;
     const price = planData?.base_price || 0;
     const days = planData?.duration_days || 30;
-    
+
     return (
       <View style={{ flex: 1, backgroundColor: '#000' }}>
         <TopBar title="Confirm Payment" showBack onBack={handleBack} />

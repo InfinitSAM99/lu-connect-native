@@ -28,7 +28,7 @@ async function enrichPosts(rows: any[], myId: string) {
   const authorIds = [...new Set(rows.map((p) => p.author_id).filter(Boolean))];
 
   const [authorsRes, mediaRes, reactionsRes, commentsRes, savedRes] = await Promise.all([
-    authorIds.length > 0 ? supabase.from('public_profiles').select('id, full_name, avatar_url, is_verified, is_broadcast_only, is_bot, residence, university_id, is_private, hide_posts').in('id', authorIds) : Promise.resolve({ data: [] }),
+    authorIds.length > 0 ? supabase.from('public_profiles').select('id, full_name, avatar_url, is_verified, is_broadcast_only, is_bot, residence, is_private, hide_posts').in('id', authorIds) : Promise.resolve({ data: [] }),
     supabase.from('post_media').select('id, post_id, media_url, sort_order').in('post_id', postIds).order('sort_order'),
     supabase.from('reactions').select('id, post_id, user_id, reaction_type').in('post_id', postIds),
     supabase.from('comments').select('post_id').in('post_id', postIds).eq('is_deleted', false),
@@ -72,78 +72,45 @@ async function enrichPosts(rows: any[], myId: string) {
 }
 
 async function fetchFeedData(myId: string, universityId: string | 'all' | 'mine', myUniversityId: string | undefined, pageParam: any, residence?: string) {
-  let postsQuery = supabase
-    .from('posts')
-    .select('*')
-    .eq('is_deleted', false)
-    .neq('author_id', myId)
-    .is('shared_post_id', null)
-    .order('created_at', { ascending: false })
-    .limit(PAGE_SIZE);
+  const AI_FEED_URL = 'https://lu-connect-ai-feed.onrender.com/api/feed';
+  const PAGE_SIZE = 20;
+  const offset = pageParam ? Number(pageParam) : 0;
 
-  if (pageParam) {
-    postsQuery = postsQuery.lt('created_at', pageParam);
-  }
-
+  // Build query string with filters preserved
+  let url = `${AI_FEED_URL}?user_id=${myId}&limit=${PAGE_SIZE}&offset=${offset}`;
   if (universityId === 'mine' && myUniversityId) {
-    postsQuery = postsQuery.eq('university_id', myUniversityId);
+    url += `&university_id=${myUniversityId}`;
   } else if (universityId !== 'all') {
-    postsQuery = postsQuery.eq('university_id', universityId);
+    url += `&university_id=${universityId}`;
   }
 
-  const [postsRes, followsRes, boostsRes, hiddenRes, blockedRes] = await Promise.all([
-    postsQuery,
-    supabase.from('follows').select('follower_id, following_id').eq('status', 'accepted').eq('follower_id', myId),
-    supabase.from('boosts').select('post_id, expires_at').eq('status', 'active'),
-    supabase.from('hidden_posts').select('post_id').eq('user_id', myId),
-    supabase.from('blocked_users').select('blocked_id').eq('blocker_id', myId),
-  ]);
+  const response = await fetch(url);
+  const json = await response.json();
 
-  const hiddenIds = new Set((hiddenRes.data || []).map((h: any) => h.post_id));
-  const blockedIds = new Set((blockedRes.data || []).map((b: any) => b.blocked_id));
-
-  let rawPosts = Array.isArray(postsRes.data)
-    ? postsRes.data.filter((p: any) => {
-        if (hiddenIds.has(p.id)) return false;
-        if (blockedIds.has(p.author_id)) return false;
-        return true;
-      })
-    : [];
-
-  const friendIds = new Set((followsRes.data || []).map((f: any) => f.following_id));
-  const now = Date.now();
-  const boostedIds = new Set((boostsRes.data || []).filter((b: any) => !b.expires_at || new Date(b.expires_at).getTime() > now).map((b: any) => b.post_id));
-
-  let enriched = await enrichPosts(rawPosts, myId);
-
-  // Filter out private posts from people we don't follow
-  enriched = enriched.filter((p: any) => {
-    if (p.author_id === myId) return true; // My own post
-    if (friendIds.has(p.author_id)) return true; // I follow them
-    if (p.profiles?.hide_posts) return false; // User chose to hide posts
-    return true; // Public post
-  });
-
-  const scoredPosts = enriched.map((p: any) => {
-    let score = 0;
-    if (boostedIds.has(p.id)) score += 5000;
-    if (friendIds.has(p.author_id)) score += 200;
-    if (residence && p.profiles?.residence && p.profiles.residence.toLowerCase().includes(residence.toLowerCase())) score += 150;
-    const ageHrs = (now - new Date(p.created_at).getTime()) / 3_600_000;
-    if (ageHrs < 1) score += 300;
-    else if (ageHrs < 6) score += 150;
-    else if (ageHrs < 24) score += 80;
-    else if (ageHrs < 72) score += 20;
-    else score -= Math.min(500, ageHrs);
-    score += Math.floor(Math.random() * 1000);
-    return { ...p, _score: score };
-  });
-
-  if (!pageParam) {
-    scoredPosts.sort((a: any, b: any) => b._score - a._score);
+  if (!json.success) {
+    throw new Error(json.error || 'AI feed failed');
   }
 
-  return scoredPosts;
+  const postIds = (json.feed || []).map((p: any) => p.id);
+
+  if (postIds.length === 0) return [];
+
+  // Fetch full post data
+  const { data: fullPosts } = await supabase
+    .from('posts')
+    .select('*, post_media(*)')
+    .in('id', postIds);
+
+  // Enrich with author, media, reactions, comments, saves
+  const enriched = await enrichPosts(fullPosts || [], myId);
+
+  // Preserve AI ranking order, attach offset cursor for next page
+  const ordered = postIds
+    .map((id: string) => enriched.find((p: any) => p.id === id))
+    .filter(Boolean)
+    .map((p: any) => ({ ...p, _offset_cursor: offset }));
+
+  return ordered;
 }
 
 const SkeletonPost = () => (
@@ -259,7 +226,7 @@ export default function FeedScreen({ navigation, route }: any) {
     queryFn: ({ pageParam }) => fetchFeedData(myId!, filterUniversity, profile?.university_id, pageParam, profile?.residence),
     getNextPageParam: (lastPage) => {
       if (!lastPage || lastPage.length < PAGE_SIZE) return undefined;
-      return lastPage[lastPage.length - 1].created_at;
+      return String((lastPage[0]?._offset_cursor ?? 0) + PAGE_SIZE);
     },
   });
 
@@ -297,7 +264,33 @@ export default function FeedScreen({ navigation, route }: any) {
   const otherPosts = stickyPostId ? allPosts.filter((p: any) => p.id !== stickyPostId) : allPosts;
   const posts = stickyPost ? [stickyPost, ...otherPosts] : otherPosts;
 
-  const isLoading = feedQuery.isLoading && posts.length === 0;
+  
+  // --- AI TRACKING: LOG WHAT THE USER SEES ---
+  React.useEffect(() => {
+    if (!myId || posts.length === 0) return;
+    
+    const timer = setTimeout(async () => {
+      try {
+        const impressions = posts.slice(0, 20).map((p: any, idx: number) => ({
+          user_id: myId,
+          content_id: p.id,
+          content_type: 'post',
+          position: idx + 1,
+          recommendation_source: 'ai_similar',
+          feed_mode: 'smart'
+        }));
+        
+        await supabase.from('feed_impressions').insert(impressions);
+        console.log('Logged', impressions.length, 'impressions');
+      } catch (e) {
+        console.log('Impression error', e);
+      }
+    }, 2000); // Wait 2 seconds so we don't log fast scrolls
+
+    return () => clearTimeout(timer);
+  }, [myId, posts]);
+
+const isLoading = feedQuery.isLoading && posts.length === 0;
 
   useEffect(() => {
     useLoader.getState().setLoading(feedQuery.isLoading && posts.length === 0);

@@ -14,15 +14,14 @@ export default function GlobalCallListener() {
 
     const channel = supabase.channel('global_calls_listener')
       .on(
-        'postgres_changes', 
-        { event: 'INSERT', schema: 'public', table: 'active_calls' }, 
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'active_calls' },
         async (payload) => {
           const { caller_id, receiver_id, id } = payload.new;
 
           // 1. If I am the caller, navigate to the call screen immediately
           if (caller_id === profile.id) {
             console.log('📞 Outgoing call started, navigating...');
-            
             const { data: receiverProfile } = await supabase
               .from('profiles')
               .select('id, full_name, avatar_url')
@@ -33,7 +32,7 @@ export default function GlobalCallListener() {
               navigationRef.navigate('AudioCallScreen', {
                 callId: id,
                 isIncoming: false,
-                otherUser: receiverProfile || { id: receiver_id, full_name: 'Unknown' }, 
+                otherUser: receiverProfile || { id: receiver_id, full_name: 'Unknown' },
               });
             }
             return;
@@ -54,7 +53,7 @@ export default function GlobalCallListener() {
                 ...callerProfile,
                 callId: id
               });
-              
+
               // Optionally, auto-navigate to the AudioCall screen
               if (navigationRef.isReady()) {
                  navigationRef.navigate('AudioCallScreen', {

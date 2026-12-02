@@ -1,8 +1,9 @@
 import React, { useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image, Animated, Modal } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAudioPlayer } from 'expo-audio';
 import LULogo from './LULogo';
 import { tapLight } from '../lib/haptics';
 import { useCallStore } from '../lib/globalState';
@@ -12,11 +13,16 @@ import { supabase } from '../lib/supabase';
 export default function IncomingCallOverlay() {
   const insets = useSafeAreaInsets();
   const { incomingCallVisible: visible, incomingCaller: caller, setIncomingCall } = useCallStore();
+
   const slideAnim = useRef(new Animated.Value(-400)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const ringtonePlayer = useAudioPlayer(require('../../assets/sounds/samsung.mp3'));
 
+  // Play ringtone on open, stop on close
   useEffect(() => {
     if (visible) {
+      ringtonePlayer.loop = true;
+      ringtonePlayer.play();
       Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true, friction: 7 }).start();
       Animated.loop(
         Animated.sequence([
@@ -25,6 +31,7 @@ export default function IncomingCallOverlay() {
         ])
       ).start();
     } else {
+      ringtonePlayer.pause();
       Animated.timing(slideAnim, { toValue: -400, duration: 250, useNativeDriver: true }).start();
     }
   }, [visible]);
@@ -35,6 +42,7 @@ export default function IncomingCallOverlay() {
 
   const handleAccept = async () => {
     tapLight();
+    ringtonePlayer.pause();
     if (caller.callId) {
       await supabase.from('active_calls').update({ status: 'accepted' }).eq('id', caller.callId);
     }
@@ -44,6 +52,7 @@ export default function IncomingCallOverlay() {
 
   const handleDecline = async () => {
     tapLight();
+    ringtonePlayer.pause();
     if (caller.callId) {
       await supabase.from('active_calls').update({ status: 'declined' }).eq('id', caller.callId);
     }
@@ -51,7 +60,7 @@ export default function IncomingCallOverlay() {
   };
 
   return (
-    <Modal visible={visible} transparent={true} animationType="none" presentationStyle="overFullScreen">
+    <Modal visible={visible} transparent={true} animationType="none" presentationStyle="overFullScreen" statusBarTranslucent>
       <Animated.View style={[styles.container, { paddingTop: insets.top + 20, transform: [{ translateY: slideAnim }] }]}>
         <LinearGradient colors={['rgba(239,68,68,0.95)', '#000000', '#000000']} style={StyleSheet.absoluteFillObject} />
         

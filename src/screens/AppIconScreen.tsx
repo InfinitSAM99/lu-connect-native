@@ -1,12 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { 
-  View, Text, StyleSheet, TouchableOpacity, Image, 
-  ActivityIndicator, Dimensions, Animated, Platform
+import {
+  View, Text, StyleSheet, TouchableOpacity, Image,
+  ActivityIndicator, Dimensions, Animated, Alert
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-
+import { setAlternateAppIcon } from 'expo-alternate-app-icons';
 import { APP_ICONS } from '../lib/appIcons';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
@@ -18,25 +18,37 @@ export default function AppIconScreen({ navigation }: any) {
   const [step, setStep] = useState(0);
   const [selectedIcon, setSelectedIcon] = useState<any>(APP_ICONS[0]);
   const [activeIndex, setActiveIndex] = useState(0);
-
   const scrollY = useRef(new Animated.Value(0)).current;
   const flatListRef = useRef<Animated.FlatList<any>>(null);
-
-  // We need to center the list vertically on the screen
-  // The center of the screen is SCREEN_H / 2. 
-  // We subtract the header height and some padding to get the true visual center.
-  // Adjust this value if the center isn't perfectly aligned with the screen middle.
-  const HEADER_HEIGHT = 150; 
+  const HEADER_HEIGHT = 150;
   const CENTER_OFFSET = (SCREEN_H - HEADER_HEIGHT) / 2 - (ITEM_HEIGHT / 2);
 
-  const handleApply = () => {
+  const handleApply = async () => {
     setStep(3);
-    setTimeout(() => {
+    try {
+      // Map your UI IDs to the exact names we put in app.json
+      const idMap: any = {
+        'default': null,     // null resets to the main app icon
+        'gold': 'Icon2',
+        'dark': 'Icon3',
+        'vip': 'Icon4',
+        'premium': 'Icon5',
+        'vip2': 'Icon6'
+      };
+
+      const targetIconName = idMap[selectedIcon.id];
+
+      // Call the native API
+      await setAlternateAppIcon(targetIconName);
+      
+      // If successful, move to step 4 (Success screen)
       setStep(4);
-    }, 2000);
+    } catch (e: any) {
+      setStep(2); // Go back to confirm screen if it fails
+      Alert.alert('Error', 'Failed to change icon: ' + e.message);
+    }
   };
 
-  // Scroll to the selected item when the screen mounts
   useEffect(() => {
     if (step === 1 && flatListRef.current) {
       setTimeout(() => {
@@ -48,7 +60,6 @@ export default function AppIconScreen({ navigation }: any) {
     }
   }, [step]);
 
-  // --- STEP 0: INTRO ---
   if (step === 0) {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -81,7 +92,6 @@ export default function AppIconScreen({ navigation }: any) {
     );
   }
 
-  // --- STEP 1: VERTICAL FADING LIST ---
   if (step === 1) {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -112,8 +122,7 @@ export default function AppIconScreen({ navigation }: any) {
               {
                 useNativeDriver: true,
                 listener: (event: any) => {
-                  const y = event.nativeEvent.contentOffset.y;
-                  const index = Math.round(y / ITEM_HEIGHT);
+                  const index = Math.round(event.nativeEvent.contentOffset.y / ITEM_HEIGHT);
                   if (index >= 0 && index < APP_ICONS.length && index !== activeIndex) {
                     setActiveIndex(index);
                     setSelectedIcon(APP_ICONS[index]);
@@ -122,8 +131,7 @@ export default function AppIconScreen({ navigation }: any) {
               }
             )}
             scrollEventThrottle={16}
-            // THIS IS THE FIX: Add top and bottom padding to center edges
-            contentContainerStyle={{ 
+            contentContainerStyle={{
               paddingTop: CENTER_OFFSET,
               paddingBottom: CENTER_OFFSET,
               paddingHorizontal: 20
@@ -150,9 +158,9 @@ export default function AppIconScreen({ navigation }: any) {
               const isSelected = selectedIcon.id === item.id;
 
               return (
-                <Animated.View style={{ 
-                  height: ITEM_HEIGHT, 
-                  opacity, 
+                <Animated.View style={{
+                  height: ITEM_HEIGHT,
+                  opacity,
                   transform: [{ scale }],
                   justifyContent: 'center'
                 }}>
@@ -160,7 +168,6 @@ export default function AppIconScreen({ navigation }: any) {
                     activeOpacity={0.8}
                     onPress={() => {
                       setSelectedIcon(item);
-                      // Snap the list to the tapped item
                       flatListRef.current?.scrollToOffset({
                         offset: index * ITEM_HEIGHT,
                         animated: true,
@@ -174,7 +181,7 @@ export default function AppIconScreen({ navigation }: any) {
                     <View style={styles.imageContainer}>
                       <Image source={item.image} style={styles.listImage} />
                     </View>
-                    
+
                     <Text style={[
                       styles.listLabel,
                       isSelected && { color: '#FFD700' }
@@ -199,7 +206,6 @@ export default function AppIconScreen({ navigation }: any) {
     );
   }
 
-  // --- STEP 2: CONFIRM ---
   if (step === 2) {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -233,7 +239,6 @@ export default function AppIconScreen({ navigation }: any) {
     );
   }
 
-  // --- STEP 3: LOADING ---
   if (step === 3) {
     return (
       <View style={[styles.container, styles.centerContent, { paddingTop: insets.top }]}>
@@ -244,7 +249,6 @@ export default function AppIconScreen({ navigation }: any) {
     );
   }
 
-  // --- STEP 4: DONE ---
   if (step === 4) {
     return (
       <View style={[styles.container, styles.centerContent, { paddingTop: insets.top }]}>
@@ -295,7 +299,7 @@ const styles = StyleSheet.create({
     height: ITEM_HEIGHT - 10,
   },
   listCardSelected: {
-    borderColor: '#FFD700', 
+    borderColor: '#FFD700',
     backgroundColor: 'rgba(255, 215, 0, 0.05)',
   },
   imageContainer: {

@@ -39,7 +39,9 @@
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.USE_FULL_SCREEN_INTENT",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE"
       ],
       "versionCode": 3
     },
@@ -63,15 +65,6 @@
       "expo-sqlite",
       "expo-web-browser",
       [
-        "expo-build-properties",
-        {
-          "android": {
-            "enableMinifyInReleaseBuilds": true,
-            "extraProguardRules": "-keep class livekit.org.jni_zero.** { *; }\n-dontwarn livekit.org.jni_zero.**\n-dontwarn livekit.org.webrtc.**\n-dontwarn io.livekit.**"
-          }
-        }
-      ],
-      [
         "@drkostas/expo-ntfy",
         {
           "url": "https://ntfy.sh/lu-connect-students-9f4k2"
@@ -79,7 +72,72 @@
       ],
       "./plugins/withPerUserNtfy",
       "expo-image",
-      "expo-splash-screen"
+      "expo-splash-screen",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableProguardInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "abiFilters": [
+              "arm64-v8a"
+            ]
+          }
+        }
+      ],
+      [
+        "expo-alternate-app-icons",
+        [
+          {
+            "name": "Icon1",
+            "ios": "./assets/images/icons/icon-1.png",
+            "android": {
+              "foregroundImage": "./assets/images/icons/icon-1.png",
+              "backgroundColor": "#000000"
+            }
+          },
+          {
+            "name": "Icon2",
+            "ios": "./assets/images/icons/icon-2.png",
+            "android": {
+              "foregroundImage": "./assets/images/icons/icon-2.png",
+              "backgroundColor": "#000000"
+            }
+          },
+          {
+            "name": "Icon3",
+            "ios": "./assets/images/icons/icon-3.png",
+            "android": {
+              "foregroundImage": "./assets/images/icons/icon-3.png",
+              "backgroundColor": "#000000"
+            }
+          },
+          {
+            "name": "Icon4",
+            "ios": "./assets/images/icons/icon-4.png",
+            "android": {
+              "foregroundImage": "./assets/images/icons/icon-4.png",
+              "backgroundColor": "#000000"
+            }
+          },
+          {
+            "name": "Icon5",
+            "ios": "./assets/images/icons/icon-5.png",
+            "android": {
+              "foregroundImage": "./assets/images/icons/icon-5.png",
+              "backgroundColor": "#000000"
+            }
+          },
+          {
+            "name": "Icon6",
+            "ios": "./assets/images/icons/icon-6.png",
+            "android": {
+              "foregroundImage": "./assets/images/icons/icon-6.png",
+              "backgroundColor": "#000000"
+            }
+          }
+        ]
+      ]
     ],
     "experiments": {
       "reactCompiler": true

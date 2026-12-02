@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator
 import Svg, { Rect, Path } from 'react-native-svg';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import AuthErrorSheet from '../components/AuthErrorSheet';
@@ -45,6 +46,9 @@ export default function LoginScreen({ navigation }: any) {
           const refreshToken = params.get('refresh_token');
 
           if (accessToken && refreshToken) {
+            // Clear stale cache so the new session fetches fresh profile data
+            await AsyncStorage.removeItem('lu:cachedProfile');
+            await AsyncStorage.removeItem('lu:cachedUser');
             await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken });
           }
         }

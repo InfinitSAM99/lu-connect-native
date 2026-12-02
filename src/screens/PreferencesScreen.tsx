@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, Switch, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Switch, ActivityIndicator, TouchableOpacity } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAudioPlayer } from 'expo-audio';
 import TopBar from '../components/TopBar';
+import { Ionicons } from '@expo/vector-icons';
 
 const PREF_KEYS = {
   haptics: 'pref_haptics',
@@ -98,6 +99,23 @@ export default function PreferencesScreen({ navigation }: any) {
             </View>
             {renderSwitch(sounds, (v) => toggle(PREF_KEYS.sounds, v, setSounds, samsungSound))}
           </View>
+
+          {/* RINGTONE SECTION */}
+          <Text style={styles.sectionHeader}>CALLS</Text>
+
+          <TouchableOpacity 
+            style={styles.row} 
+            onPress={() => navigation.navigate('SoundSettings')}
+            activeOpacity={0.7}
+          >
+            <View style={styles.rowText}>
+              <Text style={styles.rowTitle}>Call Ringtone</Text>
+              <Text style={styles.rowSub}>Choose your incoming call sound</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color="#6d7382" />
+          </TouchableOpacity>
+
+          <View style={styles.divider} />
 
           {/* NOTIFICATIONS SECTION */}
           <Text style={styles.sectionHeader}>NOTIFICATIONS</Text>

@@ -10,6 +10,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { navigationRef } from './navigationRef';
 import { useAuth } from '../context/AuthContext';
+import notifee, { EventType } from '@notifee/react-native';
 
 // Core Components
 import Splash from '../components/Splash';
@@ -18,6 +19,7 @@ import DeepLinkListener from '../components/DeepLinkListener';
 
 // Auth & Status Screens
 import LoginScreen from '../screens/LoginScreen';
+import RegisterScreen from '../screens/RegisterScreen';
 import ForgotPasswordScreen from '../screens/ForgotPasswordScreen';
 import CheckAccountIdScreen from '../screens/CheckAccountIdScreen';
 import ResetPasswordScreen from '../screens/ResetPasswordScreen';
@@ -50,6 +52,7 @@ import SettingsScreen from '../screens/SettingsScreen';
 import AudioCallScreen from '../screens/AudioCallScreen';
 import LoginActivityScreen from '../screens/LoginActivityScreen';
 import AppIconScreen from '../screens/AppIconScreen';
+import SoundSettingsScreen from '../screens/SoundSettingsScreen';
 import PrivacyScreen from '../screens/PrivacyScreen';
 import PaymentMethodsScreen from '../screens/PaymentMethodsScreen';
 import NotificationSettingsScreen from '../screens/NotificationSettingsScreen';
@@ -138,12 +141,35 @@ export default function AppNavigator() {
   const { user, profile, loading } = useAuth();
   const [splashDone, setSplashDone] = useState(false);
   const [forceLoad, setForceLoad] = useState(false);
-  
+
   // Update State
   const [forceUpdateRequired, setForceUpdateRequired] = useState(false);
   const [optionalBanner, setOptionalBanner] = useState<{ visible: boolean; version: string; url: string }>({ visible: false, version: '', url: 'https://lu-connect-website-sigma.vercel.app/download' });
   const [isMaintenance, setIsMaintenance] = useState(false);
   const [maintenanceMsg, setMaintenanceMsg] = useState('');
+
+  useEffect(() => {
+    const checkInitialNotification = async () => {
+      try {
+        const initial = await notifee.getInitialNotification();
+        if (initial && initial.pressAction?.id === 'answer' && initial.notification?.data) {
+          const data = initial.notification.data;
+          navigationRef.navigate('AudioCallScreen', {
+            callId: data.callId,
+            isIncoming: true,
+            otherUser: {
+              id: data.callerId,
+              full_name: data.callerName,
+              avatar_url: data.callerAvatar
+            },
+          });
+        }
+      } catch (e) {
+        console.log('Notifee cold start error:', e);
+      }
+    };
+    checkInitialNotification();
+  }, []);
 
   useEffect(() => {
     const checkVersion = async () => {
@@ -153,26 +179,20 @@ export default function AppNavigator() {
       }
       try {
         const { data } = await supabase.from('app_settings').select('*').eq('id', 1).single();
-        
-        console.log("=== UPDATE CHECK ===");
-        console.log("Supabase Data:", data);
-        
+
         if (data) {
           setIsMaintenance(data.maintenance === true);
           setMaintenanceMsg(data.maintenance_message || 'LU Connect is being upgraded. We will be back online shortly.');
           const currentVersion = Application.nativeApplicationVersion || '1.0.0';
-          console.log("Current Version:", currentVersion, "DB Version:", data.latest_version);
-          
+
           const targetUrl = (data.apk_url && String(data.apk_url).trim()) || 'https://lu-connect-website-sigma.vercel.app/download';
           const latestVer = typeof data.latest_version === 'string' ? data.latest_version.trim() : '';
           const hasNewerVersion = isVersionNewer(latestVer, currentVersion.trim());
 
           if (data.force_update === true) {
-            console.log('FORCE UPDATE TRIGGERED!');
             setForceUpdateRequired(true);
             setOptionalBanner({ visible: false, version: latestVer, url: targetUrl });
           } else if (hasNewerVersion) {
-            console.log('OPTIONAL UPDATE BANNER SHOWN!');
             setOptionalBanner({ visible: true, version: latestVer, url: targetUrl });
           }
         }
@@ -182,46 +202,42 @@ export default function AppNavigator() {
     };
     checkVersion();
 
-    // 🔥 REAL-TIME LISTENER: Instantly update if SQL changes
     if (!__DEV__) {
-    const channel = supabase.channel('app-settings-changes')
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'app_settings', filter: 'id=eq.1' },
-        (payload) => {
-          console.log('Settings updated in real-time!', payload.new);
-          const data = payload.new;
-          const currentVersion = Application.nativeApplicationVersion || '1.0.0';
-          const latestVer = (data.latest_version || '').trim();
-          const hasNewer = isVersionNewer(latestVer, currentVersion);
-          const targetUrl = data.apk_url || 'https://lu-connect-website-sigma.vercel.app/download';
+      const channel = supabase.channel('app-settings-changes')
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'app_settings', filter: 'id=eq.1' },
+          (payload) => {
+            const data = payload.new;
+            const currentVersion = Application.nativeApplicationVersion || '1.0.0';
+            const latestVer = (data.latest_version || '').trim();
+            const hasNewer = isVersionNewer(latestVer, currentVersion);
+            const targetUrl = data.apk_url || 'https://lu-connect-website-sigma.vercel.app/download';
 
-          if (data.maintenance === true) {
-            setIsMaintenance(true);
-            setMaintenanceMsg(data.maintenance_message || 'LU Connect is under maintenance.');
-            return;
+            if (data.maintenance === true) {
+              setIsMaintenance(true);
+              setMaintenanceMsg(data.maintenance_message || 'LU Connect is under maintenance.');
+              return;
+            }
+
+            if (data.force_update === true && hasNewer) {
+              setForceUpdateRequired(true);
+              setOptionalBanner({ visible: false, version: latestVer, url: targetUrl });
+            } else if (hasNewer) {
+              setForceUpdateRequired(false);
+              setOptionalBanner({ visible: true, version: latestVer, url: targetUrl });
+            } else {
+              setForceUpdateRequired(false);
+              setOptionalBanner({ visible: false, version: '', url: targetUrl });
+            }
           }
+        )
+        .subscribe();
 
-          if (data.force_update === true && hasNewer) {
-            setForceUpdateRequired(true);
-            setOptionalBanner({ visible: false, version: latestVer, url: targetUrl });
-          } else if (hasNewer) {
-            setForceUpdateRequired(false);
-            setOptionalBanner({ visible: true, version: latestVer, url: targetUrl });
-          } else {
-            console.log('Real-time: App is up to date');
-            setForceUpdateRequired(false);
-            setOptionalBanner({ visible: false, version: '', url: targetUrl });
-          }
-        }
-      )
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
+      return () => { supabase.removeChannel(channel); };
     }
   }, []);
 
-  // Safety timeout: If loading takes more than 2.5 seconds, force it to open
   useEffect(() => {
     const timer = setTimeout(() => setForceLoad(true), 2500);
     return () => clearTimeout(timer);
@@ -229,42 +245,25 @@ export default function AppNavigator() {
 
   if (!splashDone) return <Splash onDone={() => setSplashDone(true)} />;
 
-  if (loading && !forceLoad) {
-    // Instead of showing a spinner, just return null for 2 seconds while loading
+  if (loading && !profile?.id) {
     return <View style={styles.center}><ActivityIndicator color="#ef4444" size="large" /></View>;
   }
 
-  // Catch the state where the user is logged in but the profile hasn't downloaded from Supabase yet
-  if (user && !profile?.id && !forceLoad) {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator color="#ef4444" size="large" />
-      </View>
-    );
-  }
-
-  // 1. Device Banned Stack
-
-  // 2. Session Locked Stack
-
-  // MAINTENANCE CHECK
   if (isMaintenance) {
     return <MaintenanceScreen message={maintenanceMsg} />;
   }
-  // 3. Main Navigation
 
-  
-  
+  const isNewUser = profile && !profile.phone && !profile.approval_status;
+
   return (
     <View style={{ flex: 1 }}>
-      
       {forceUpdateRequired && (
         <View style={StyleSheet.absoluteFill}>
-          <ForceUpdateScreen 
-            isForced={false} 
-            version={optionalBanner.version} 
-            apkUrl={optionalBanner.url} 
-            onDismiss={() => setForceUpdateRequired(false)} 
+          <ForceUpdateScreen
+            isForced={false}
+            version={optionalBanner.version}
+            apkUrl={optionalBanner.url}
+            onDismiss={() => setForceUpdateRequired(false)}
           />
         </View>
       )}
@@ -281,39 +280,35 @@ export default function AppNavigator() {
             <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} />
             <Stack.Screen name="UniversityPicker" component={UniversityPickerScreen} options={{ presentation: 'modal' }} />
           </>
+        ) : isNewUser ? (
+          // --- REGISTER (MISSING PHONE / NEW USER) ---
+          <>
+            <Stack.Screen
+              name="Register"
+              component={RegisterScreen}
+              options={{ gestureEnabled: false, headerShown: false }}
+            />
+            <Stack.Screen name="UniversityPicker" component={UniversityPickerScreen} options={{ presentation: 'modal' }} />
+            <Stack.Screen name="FacultyPicker" component={FacultyPickerScreen} options={{ presentation: 'modal' }} />
+            <Stack.Screen name="AcademicLevelPicker" component={AcademicLevelPickerScreen} options={{ presentation: 'modal' }} />
+          </>
         ) : profile?.approval_status === 'banned' || profile?.approval_status === 'high_ban' || profile?.approval_status === 'rejected' ? (
           // --- BANNED / REJECTED ---
           <Stack.Screen name="Appeal" component={AppealScreen} />
         ) : profile?.approval_status === 'pending' ? (
           // --- PENDING APPROVAL ---
           <Stack.Screen name="Pending" component={PendingScreen} />
-        ) : (profile?.id && (!profile.university_id || !profile.avatar_url || !profile.faculty || !profile.course || !profile.year_of_study)) ? (
-          // --- ENFORCER (MISSING DETAILS) ---
-          <>
-            <Stack.Screen 
-              name="ProfileEnforcer" 
-              component={ProfileEnforcerScreen} 
-              options={{ gestureEnabled: false, headerShown: false }} 
-            />
-            <Stack.Screen name="FacultyPicker" component={FacultyPickerScreen} options={{ presentation: 'modal' }} />
-            <Stack.Screen name="AcademicLevelPicker" component={AcademicLevelPickerScreen} options={{ presentation: 'modal' }} />
-            <Stack.Screen name="UniversityPicker" component={UniversityPickerScreen} options={{ presentation: 'modal' }} />
-          </>
         ) : (
           // --- LOGGED IN & APPROVED ---
           <>
             {/* Student Core */}
-            <Stack.Screen 
-              name="Feed" 
-              component={withLayout(FeedScreen)} 
-              initialParams={{ updateInfo: optionalBanner }} 
-            />
+            <Stack.Screen name="Feed" component={withLayout(FeedScreen)} initialParams={{ updateInfo: optionalBanner }} />
             <Stack.Screen name="Search" component={withLayout(SearchScreen)} />
             <Stack.Screen name="Messages" component={withLayout(MessagesScreen)} />
             <Stack.Screen name="Notifications" component={withLayout(NotificationsScreen)} />
             <Stack.Screen name="Profile" component={withLayout(ProfileScreen)} />
             <Stack.Screen name="Menu" component={withLayout(MenuScreen)} />
-            
+
             {/* Student Features */}
             <Stack.Screen name="Followers" component={withLayout(ConnectionsScreen)} />
             <Stack.Screen name="Saved" component={withLayout(SavedScreen)} />
@@ -330,7 +325,7 @@ export default function AppNavigator() {
             <Stack.Screen name="AnnouncementDetail" component={AnnouncementDetailScreen} />
             <Stack.Screen name="AcademicHub" component={withLayout(AcademicHubScreen)} />
             <Stack.Screen name="AcademicViewer" component={AcademicViewerScreen} />
-            
+
             {/* Settings & Details */}
             <Stack.Screen name="Settings" component={withLayout(SettingsScreen)} />
             <Stack.Screen name="AudioCallScreen" component={AudioCallScreen} options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }} />
@@ -338,6 +333,7 @@ export default function AppNavigator() {
             <Stack.Screen name="Privacy" component={PrivacyScreen} />
             <Stack.Screen name="PaymentMethodsScreen" component={PaymentMethodsScreen} />
             <Stack.Screen name="AppIconScreen" component={AppIconScreen} />
+            <Stack.Screen name="SoundSettings" component={SoundSettingsScreen} />
             <Stack.Screen name="NotificationSettingsScreen" component={NotificationSettingsScreen} />
             <Stack.Screen name="BlockedUsers" component={BlockedUsersScreen} />
             <Stack.Screen name="BiometricSettingsScreen" component={BiometricSettingsScreen} />
@@ -391,7 +387,7 @@ export default function AppNavigator() {
             <Stack.Screen name="AdminModerationDetail" component={AdminModerationDetailScreen} />
             <Stack.Screen name="AdminSecurity" component={withLayout(AdminSecurityScreen)} />
             <Stack.Screen name="AdminSettings" component={withLayout(AdminSettingsScreen)} />
-            
+
             {/* Placeholder for unfinished admin routes */}
             <Stack.Screen name="QRScanner" component={QRScannerScreen} options={{ presentation: "fullScreenModal", headerShown: false }} />
             <Stack.Screen name="StoryViewer" component={StoryViewerScreen} options={{ presentation: "fullScreenModal", headerShown: false }} />
