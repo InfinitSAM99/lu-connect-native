@@ -138,7 +138,8 @@
           }
         ]
       ],
-      "./plugins/withFixNotificationSounds"
+      "./plugins/withFixNotificationSounds",
+      "./plugins/withRingtoneManager"
     ],
     "experiments": {
       "reactCompiler": true

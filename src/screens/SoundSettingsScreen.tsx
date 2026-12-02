@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Alert, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import NotificationSounds, { playSampleSound, stopSampleSound } from 'react-native-notification-sounds';
+import NotificationSounds, { playSampleSound, stopSampleSound } from '../lib/ringtoneSounds';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import TopBar from '../components/TopBar';
