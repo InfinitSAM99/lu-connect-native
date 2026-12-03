@@ -59,8 +59,10 @@ async function loadPendingFollows(profileId: string) {
 async function loadDiscover(profileId: string, myProfile: any) {
   const [followsRes, profilesRes] = await Promise.all([
     supabase.from('follows').select('following_id').eq('follower_id', profileId),
-    supabase.from('public_profiles').select('id, full_name, avatar_url, year_of_study, is_verified, is_private, is_bot, residence, faculty').eq('is_bot', false).eq('approval_status', 'approved').neq('id', profileId).order('created_at', { ascending: false }).limit(100)
+    supabase.from('public_profiles').select('id, full_name, avatar_url, year_of_study, is_verified, is_private, is_bot, residence, faculty').eq('is_bot', false).neq('id', profileId).order('last_seen', { ascending: false }).limit(100)
   ]);
+
+  if (profilesRes.error) console.error('[Discover] query failed:', profilesRes.error);
 
   const excludeIds = new Set((followsRes.data || []).map((f: any) => f.following_id));
   
@@ -89,7 +91,7 @@ export default function ConnectionsScreen({ navigation, route }: any) {
   const targetId = route?.params?.userId || myId;
   const isMe = targetId === myId;
 
-  const [tab, setTab] = useState<'discover' | 'followers' | 'following' | 'requests'>(route?.params?.initialTab || (isMe ? 'followers' : 'followers'));
+  const [tab, setTab] = useState<'discover' | 'followers' | 'following' | 'requests'>(route?.params?.initialTab || 'followers');
   const [visibleCount, setVisibleCount] = useState(PAGE);
 
   const listsQuery = useQuery({ queryKey: ['follow-lists', targetId], enabled: !!myId, staleTime: 30000, queryFn: () => loadFollowLists(targetId) });
