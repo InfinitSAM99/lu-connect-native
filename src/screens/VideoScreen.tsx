@@ -8,8 +8,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
-import * as MediaLibrary from 'expo-media-library';
-import * as FileSystem from 'expo-file-system';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect } from '@react-navigation/native';
 import { supabase } from '../lib/supabase';
@@ -25,9 +23,8 @@ function formatNumber(num: number) {
   return String(num);
 }
 
-function ReelItem({ item, isActive, navigation, onVideoEnd, onOpenComments, hasViewed, setHasViewed, onUpdateComments }: any) {
+function ReelItem({ item, isActive, navigation, onVideoEnd, onOpenComments, hasViewed, setHasViewed }: any) {
   const { profile } = useAuth();
-  const { blockedIds } = useBlockedUsers();
   const queryClient = useQueryClient();
 
   const [liked, setLiked] = useState<boolean>(!!item.is_liked);
@@ -38,26 +35,78 @@ function ReelItem({ item, isActive, navigation, onVideoEnd, onOpenComments, hasV
   const [busy, setBusy] = useState(false);
   const timerRef = useRef<any>(null);
 
-  // Resync when DB data changes
-  useEffect(() => { 
-    setLiked(!!item.is_liked); 
+  const [videoLoading, setVideoLoading] = useState(true);
+  const [videoError, setVideoError] = useState(false);
+
+  // AI Watch Tracking Refs
+  const watchStartTime = useRef<number>(0);
+  const videoDurationRef = useRef<number>(0);
+
+  useEffect(() => {
+    setLiked(!!item.is_liked);
     setLikes(item.likes_count || 0);
     setIsFollowing(!!item.is_following);
   }, [item.is_liked, item.likes_count, item.is_following, item.id]);
 
-  // Initialize Video Player
   const player = useVideoPlayer(item.video_url, (p) => {
     p.loop = false;
     p.muted = false;
+
+    // Capture real video duration when metadata loads
+    const sub = p.addListener('statusChange', (payload) => {
+      if (payload.status === 'readyToPlay' && Number.isFinite(p.duration) && p.duration > 0) {
+        videoDurationRef.current = Math.round(p.duration * 1000);
+        setVideoLoading(false);
+      }
+      if (payload.status === 'error') {
+        setVideoError(true);
+        setVideoLoading(false);
+      }
+    });
+
+    return () => sub.remove();
   });
 
-  // Auto-play / pause logic
+  // Log watch event cleanly
+  const logWatchEvent = () => {
+    if (watchStartTime.current <= 0 || !profile?.id) return;
+    if (videoDurationRef.current <= 0) {
+      // No duration known yet - don't log garbage
+      watchStartTime.current = 0;
+      return;
+    }
+    const timeWatched = Math.min(Date.now() - watchStartTime.current, 3600000);
+    const dur = videoDurationRef.current;
+    const pct = Math.min(100, Math.max(0, Math.round((timeWatched / dur) * 100)));
+
+    supabase.from('reel_watch_events').insert({
+      user_id: profile.id,
+      reel_id: item.id,
+      watch_duration_ms: Math.round(timeWatched),
+      video_duration_ms: Math.round(dur),
+      completion_pct: pct,
+      is_skipped: timeWatched < 2000,
+      replay_count: 0,
+    }).then(({ error }) => { if (error) console.log('Reel watch error:', error.message); });
+
+    watchStartTime.current = 0;
+  };
+
   useEffect(() => {
     if (isActive) {
       player.currentTime = 0;
       player.play();
       setShowEnd(false);
-      // Track view
+      setVideoError(false);
+
+      // Start tracking
+      watchStartTime.current = Date.now();
+
+      // Initial duration read (may be 0 - statusChange will update it)
+      if (Number.isFinite(player.duration) && player.duration > 0) {
+        videoDurationRef.current = Math.round(player.duration * 1000);
+      }
+
       if (profile?.id && !hasViewed[item.id]) {
         setHasViewed((prev: any) => ({ ...prev, [item.id]: true }));
         supabase.from('reel_views').insert({ reel_id: item.id, viewer_id: profile.id })
@@ -66,14 +115,16 @@ function ReelItem({ item, isActive, navigation, onVideoEnd, onOpenComments, hasV
     } else {
       player.pause();
       if (timerRef.current) clearInterval(timerRef.current);
+      logWatchEvent();
     }
+
     return () => {
       player.pause();
       if (timerRef.current) clearInterval(timerRef.current);
+      logWatchEvent();
     };
   }, [isActive, player, profile?.id, item.id]);
 
-  // Handle end of video
   useEffect(() => {
     const endSub = player.addListener('playToEnd', () => {
       if (isActive) {
@@ -97,6 +148,18 @@ function ReelItem({ item, isActive, navigation, onVideoEnd, onOpenComments, hasV
     };
   }, [isActive, player, onVideoEnd]);
 
+  const handleRetry = () => {
+    setVideoError(false);
+    setVideoLoading(true);
+    try {
+      player.replaceAsync(item.video_url).then(() => {
+        if (isActive) player.play();
+      });
+    } catch (e) {
+      console.log('Retry failed', e);
+    }
+  };
+
   const toggleLike = async () => {
     if (!profile?.id || busy) return;
     setBusy(true);
@@ -109,7 +172,6 @@ function ReelItem({ item, isActive, navigation, onVideoEnd, onOpenComments, hasV
       ? await supabase.from('reel_reactions').insert({ reel_id: item.id, user_id: profile.id, reaction_type: 'up' })
       : await supabase.from('reel_reactions').delete().match({ reel_id: item.id, user_id: profile.id, reaction_type: 'up' });
 
-    // Handle duplicate constraint gracefully
     if (error && error.code === '23505') {
       const delRes = await supabase.from('reel_reactions').delete().match({ reel_id: item.id, user_id: profile.id });
       error = delRes.error;
@@ -144,15 +206,30 @@ function ReelItem({ item, isActive, navigation, onVideoEnd, onOpenComments, hasV
 
   return (
     <View style={{ height: SCREEN_H, width: '100%', backgroundColor: '#000' }}>
-      {/* 🎥 VIDEO VIEW: Changed to 'cover' so it fills the screen properly */}
-      <VideoView 
-        player={player} 
-        style={{ width: '100%', height: '100%', position: 'absolute', top: 0, left: 0 }} 
-        contentFit="contain" 
-        nativeControls={false} 
+      {videoLoading && !videoError && (
+        <View style={styles.loadingOverlay}>
+          <ActivityIndicator size="large" color="#ef4444" />
+          <Text style={{ color: '#fff', marginTop: 12 }}>Loading...</Text>
+        </View>
+      )}
+
+      {videoError && (
+        <View style={styles.loadingOverlay}>
+          <Ionicons name="cloud-offline" size={50} color="#6d7382" />
+          <Text style={{ color: '#fff', marginTop: 12, marginBottom: 20 }}>Network issue</Text>
+          <TouchableOpacity onPress={handleRetry} style={{ backgroundColor: '#ef4444', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 20 }}>
+            <Text style={{ color: '#fff', fontWeight: '700' }}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      <VideoView
+        player={player}
+        style={{ width: '100%', height: '100%', position: 'absolute', top: 0, left: 0 }}
+        contentFit="contain"
+        nativeControls={false}
       />
 
-      {/* End Screen Overlay */}
       {showEnd && (
         <View style={styles.endScreenOverlay}>
           <Ionicons name="play-circle" size={80} color="#ef4444" />
@@ -162,29 +239,27 @@ function ReelItem({ item, isActive, navigation, onVideoEnd, onOpenComments, hasV
 
       <LinearGradient colors={['transparent', 'rgba(0,0,0,0.9)']} style={styles.bottomGradient} pointerEvents="none" />
 
-      {/* RIGHT ACTIONS */}
       <View style={styles.rightActions}>
         <TouchableOpacity style={styles.actionBtn} onPress={toggleLike}>
           <Ionicons name={liked ? "heart" : "heart-outline"} size={38} color={liked ? '#ef4444' : '#fff'} />
           <Text style={styles.actionText}>{formatNumber(likes)}</Text>
         </TouchableOpacity>
-        
+
         <TouchableOpacity style={styles.actionBtn} onPress={() => onOpenComments(item)}>
           <Ionicons name="chatbubble-outline" size={34} color="#fff" />
           <Text style={styles.actionText}>{formatNumber(item.comments_count || 0)}</Text>
         </TouchableOpacity>
-        
+
         <TouchableOpacity style={styles.actionBtn} onPress={() => Share.share({ message: `Check out this reel by @${item.profiles?.full_name || 'Student'}! ${item.video_url}` })}>
           <Ionicons name="arrow-redo-outline" size={36} color="#fff" />
           <Text style={styles.actionText}>{formatNumber(item.shares_count || 0)}</Text>
         </TouchableOpacity>
-        
+
         <View style={styles.smallAvatarContainer}>
           <Image source={{ uri: item.profiles?.avatar_url || `https://api.dicebear.com/7.x/initials/svg?seed=${item.profiles?.full_name || 'User'}` }} style={styles.smallAvatar} />
         </View>
       </View>
 
-      {/* BOTTOM INFO */}
       <View style={styles.bottomInfo}>
         <View style={styles.userRow}>
           <TouchableOpacity style={styles.userProfileLink} onPress={() => navigation.navigate('Profile', { id: item.user_id })}>
@@ -291,7 +366,7 @@ export default function VideoScreen({ navigation }: any) {
         .from('reels')
         .select(`*, profiles:user_id(full_name, avatar_url), reel_reactions(user_id, reaction_type), reel_comments(id)`)
         .order('created_at', { ascending: false });
-        
+
       if (error) console.error('[reels] load FAILED:', error.code, error.message);
 
       return (data || []).filter((reel: any) => !blockedIds.has(reel.user_id)).map((reel: any) => {
@@ -345,7 +420,6 @@ export default function VideoScreen({ navigation }: any) {
             hasViewed={hasViewed}
             setHasViewed={setHasViewed}
             onOpenComments={(reel: any) => setActiveReelForComments(reel)}
-            onUpdateComments={() => queryClient.invalidateQueries({ queryKey: ['reels'] })}
             onVideoEnd={() => {
               if (index < reels.length - 1) flatListRef.current?.scrollToIndex({ index: index + 1, animated: true });
             }}
@@ -383,6 +457,7 @@ export default function VideoScreen({ navigation }: any) {
 }
 
 const styles = StyleSheet.create({
+  loadingOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.9)', alignItems: 'center', justifyContent: 'center', zIndex: 10 },
   bottomGradient: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 300, zIndex: 5 },
   rightActions: { position: 'absolute', right: 12, bottom: 80, alignItems: 'center', gap: 22, zIndex: 15 },
   actionBtn: { alignItems: 'center', gap: 4 },

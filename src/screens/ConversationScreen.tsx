@@ -190,7 +190,9 @@ export default function ConversationScreen({ route, navigation }: any) {
   useFocusEffect(
     useCallback(() => {
       checkBlockStatus();
-    }, [checkBlockStatus])
+      // Force a quick background refresh when returning to the chat screen
+      if (id) queryClient.invalidateQueries({ queryKey: ['conversation', id, myId] });
+    }, [checkBlockStatus, id, myId, queryClient])
   );
 
   // Listen for realtime changes
@@ -253,7 +255,23 @@ export default function ConversationScreen({ route, navigation }: any) {
       else if (payload.eventType === 'UPDATE') {
         queryClient.setQueryData(queryKey, (old: any) => {
           if (!old) return old;
-          return { ...old, messages: old.messages.map((m: any) => m.id === payload.new.id ? { ...m, read_at: payload.new.read_at, is_deleted: payload.new.is_deleted } : m) };
+          return { ...old, messages: old.messages.map((m: any) => {
+            if (m.id === payload.new.id) {
+              const isExpired = payload.new.expires_at && new Date(payload.new.expires_at).getTime() <= Date.now();
+              return { 
+                ...m, 
+                read_at: payload.new.read_at, 
+                is_deleted: payload.new.is_deleted,
+                deleted_for: payload.new.deleted_for,
+                deleted_at: payload.new.deleted_at,
+                deleted_by: payload.new.deleted_by,
+                expires_at: payload.new.expires_at,
+                content: isExpired ? null : payload.new.content, // Hide content if expired
+                attachment_url: isExpired ? null : payload.new.attachment_url
+              };
+            }
+            return m;
+          })};
         });
       }
       else if (payload.eventType === 'DELETE') {
@@ -272,7 +290,21 @@ export default function ConversationScreen({ route, navigation }: any) {
     return () => { supabase.removeChannel(ch); supabase.removeChannel(profileCh); };
   }, [id, myId, queryClient, queryKey, other?.id]);
 
-  const lastMsgId = messages.length > 0 ? messages[messages.length - 1].id : null;
+
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const interval = setInterval(() => setNow(Date.now()), 60000); // Tick every 60s
+    return () => clearInterval(interval);
+  }, []);
+
+  const visibleMessages = useMemo(() => {
+    return messages.filter((m: any) => {
+      if (m.expires_at && new Date(m.expires_at).getTime() <= now) return false;
+      return true;
+    });
+  }, [messages, now]);
+
+  const lastMsgId = visibleMessages.length > 0 ? visibleMessages[visibleMessages.length - 1].id : null;
   useEffect(() => { if (lastMsgId) setTimeout(() => scrollRef.current?.scrollToEnd({ animated: false }), 100); }, [lastMsgId, isOtherTyping]);
 
   const insertMessage = useCallback(async (payload: any) => {
@@ -435,7 +467,47 @@ export default function ConversationScreen({ route, navigation }: any) {
     Toast.show({ type: 'success', text1: 'User Unblocked' });
   };
 
+
+  const handleDeleteMessage = useCallback(async (msg: any, type: 'me' | 'everyone') => {
+    try {
+      const isMine = msg.sender_id === myId;
+      if (type === 'everyone' && !isMine) return;
+      
+      // Optimistic UI update
+      queryClient.setQueryData(queryKey, (old: any) => {
+        if (!old) return old;
+        return { ...old, messages: old.messages.map((m: any) => {
+          if (m.id === msg.id) {
+            if (type === 'me') return { ...m, deleted_for: [...(m.deleted_for || []), myId] };
+            return { ...m, is_deleted: true, content: null, attachment_url: null, attachment_type: null };
+          }
+          return m;
+        })};
+      });
+
+      if (type === 'me') {
+        const newArray = Array.from(new Set([...(msg.deleted_for || []), myId]));
+        const { error } = await supabase.from('messages').update({ deleted_for: newArray }).eq('id', msg.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from('messages').update({ 
+          is_deleted: true, 
+          content: null, 
+          attachment_url: null, 
+          attachment_type: null,
+          deleted_at: new Date().toISOString(),
+          deleted_by: myId
+        }).eq('id', msg.id);
+        if (error) throw error;
+      }
+    } catch (e: any) {
+      setErrMsg(e.message);
+      convQuery.refetch(); // Revert on failure
+    }
+  }, [myId, queryClient, queryKey, convQuery]);
+
   const theme = THEMES[activeTheme as keyof typeof THEMES] || THEMES.default;
+
 
   if (loading && !messages.length) return <View style={{ flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color="#ef4444" /></View>;
 
@@ -513,14 +585,14 @@ export default function ConversationScreen({ route, navigation }: any) {
 
             <FlatList
               ref={scrollRef}
-              data={messages}
+              data={visibleMessages}
               keyExtractor={(item: any) => item.id}
               contentContainerStyle={{ padding: 14 }}
               keyboardShouldPersistTaps="handled"
               onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
               onLayout={() => scrollRef.current?.scrollToEnd({ animated: false })}
               renderItem={({ item }) => (
-                <MessageBubble message={item} profile={profile} navigation={navigation} onDelete={() => {}} onReply={(msg: any) => setReplyingTo(msg)} otherOnline={otherOnline} />
+                <MessageBubble message={item} profile={profile} navigation={navigation} onDelete={handleDeleteMessage} myId={myId} onReply={(msg: any) => setReplyingTo(msg)} otherOnline={otherOnline} />
               )}
               ListFooterComponent={() => (
                 isOtherTyping ? (

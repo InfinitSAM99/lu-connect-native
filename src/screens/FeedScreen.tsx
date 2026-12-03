@@ -290,6 +290,41 @@ export default function FeedScreen({ navigation, route }: any) {
     return () => clearTimeout(timer);
   }, [myId, posts]);
 
+  // --- AI TRACKING: DWELL TIME (POST VIEWS) ---
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50, minimumViewTime: 1000 }).current;
+  const viewedItems = useRef<Map<string, number>>(new Map());
+
+  const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
+    const now = Date.now();
+    const visibleIds = new Set(viewableItems.map((v: any) => v.item.id));
+
+    // Mark newly visible posts
+    viewableItems.forEach((v: any) => {
+      if (!viewedItems.current.has(v.item.id)) {
+        viewedItems.current.set(v.item.id, now);
+      }
+    });
+
+    // Log posts that just scrolled off screen
+    viewedItems.current.forEach((startTime, postId) => {
+      if (!visibleIds.has(postId)) {
+        const durationMs = now - startTime;
+        
+        // Only log if they looked at it for more than 1 second
+        if (durationMs > 1000) {
+          supabase.from('post_views').insert({
+            post_id: postId,
+            viewer_id: myId,
+            is_bot: false
+          }).then(({ error }) => {
+            if (error) console.log('Failed to log post view', error);
+          });
+        }
+        
+        viewedItems.current.delete(postId);
+      }
+    });
+  }).current;
 const isLoading = feedQuery.isLoading && posts.length === 0;
 
   useEffect(() => {
@@ -480,6 +515,8 @@ const isLoading = feedQuery.isLoading && posts.length === 0;
       ) : (
         <FlashList
           ref={flashListRef}
+          viewabilityConfig={viewabilityConfig}
+          onViewableItemsChanged={onViewableItemsChanged}
           onScrollToIndexFailed={(info) => {
             console.log('Scroll to index failed', info);
           }}

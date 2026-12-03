@@ -64,14 +64,36 @@ export default function ChatInfoScreen({ route, navigation }: any) {
 
   useEffect(() => {
     loadSettings();
+    
+    const ch = supabase.channel(`chat-info-${conversationId}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversations', filter: `id=eq.${conversationId}` }, (payload: any) => {
+        const secs = payload.new.disappearing_ttl_seconds;
+        if (!secs) setDisappearing('off');
+        else if (secs === 43200) setDisappearing('12 hours');
+        else if (secs === 86400) setDisappearing('24 hours');
+        else if (secs === 172800) setDisappearing('48 hours');
+      })
+      .subscribe();
+
+    return () => { supabase.removeChannel(ch); };
   }, [conversationId, myId]);
 
   const loadSettings = async () => {
     if (!myId) return;
-    const { data: member } = await supabase.from('conversation_members').select('disappearing_duration, theme').eq('conversation_id', conversationId).eq('user_id', myId).maybeSingle();
-    if (member) {
-      setDisappearing(member.disappearing_duration || 'off');
-      setActiveTheme(member.theme || 'classic');
+    const [memberRes, convRes] = await Promise.all([
+      supabase.from('conversation_members').select('theme').eq('conversation_id', conversationId).eq('user_id', myId).maybeSingle(),
+      supabase.from('conversations').select('disappearing_ttl_seconds').eq('id', conversationId).maybeSingle()
+    ]);
+    
+    if (memberRes.data) setActiveTheme(memberRes.data.theme || 'classic');
+    if (convRes.data && convRes.data.disappearing_ttl_seconds) {
+      const secs = convRes.data.disappearing_ttl_seconds;
+      if (secs === 43200) setDisappearing('12 hours');
+      else if (secs === 86400) setDisappearing('24 hours');
+      else if (secs === 172800) setDisappearing('48 hours');
+      else setDisappearing('off');
+    } else {
+      setDisappearing('off');
     }
   };
 
@@ -97,7 +119,30 @@ export default function ChatInfoScreen({ route, navigation }: any) {
   const handleDisappearingSelect = async (val: string, label: string) => {
     setDisappearing(val);
     setShowDisappearingList(false);
-    await supabase.from('conversation_members').update({ disappearing_duration: val }).eq('conversation_id', conversationId).eq('user_id', myId);
+    let secs = null;
+    if (val === '12 hours') secs = 43200;
+    else if (val === '24 hours') secs = 86400;
+    else if (val === '48 hours') secs = 172800;
+    
+    // 1. Update the conversation setting
+    await supabase.from('conversations').update({ 
+      disappearing_ttl_seconds: secs,
+      last_timer_updated_by: myId 
+    }).eq('id', conversationId);
+
+    // 2. Insert the system message directly into the chat
+    let text = '';
+    if (!secs) text = 'You turned off disappearing messages.';
+    else if (secs === 43200) text = 'You changed disappearing messages to 12 hours.';
+    else if (secs === 86400) text = 'You changed disappearing messages to 24 hours.';
+    else if (secs === 172800) text = 'You changed disappearing messages to 48 hours.';
+    
+    await supabase.from('messages').insert({
+      conversation_id: conversationId,
+      sender_id: myId,
+      content: text,
+      attachment_type: 'system'
+    });
   };
 
   const submitReport = async () => {
@@ -129,7 +174,7 @@ export default function ChatInfoScreen({ route, navigation }: any) {
     if (val === 'off') return 'Off';
     if (val === '12 hours') return '12 Hours';
     if (val === '24 hours') return '24 Hours';
-    if (val === '7 days') return '7 Days';
+    if (val === '48 hours') return '48 Hours';
     return val;
   };
 
@@ -168,7 +213,7 @@ export default function ChatInfoScreen({ route, navigation }: any) {
       {/* Expanding Disappearing Messages List */}
       {showList && expanded && (
         <View style={{ paddingLeft: 60, paddingBottom: 20, paddingRight: 20 }}>
-          {['off', '12 hours', '24 hours', '7 days'].map((val) => (
+          {['off', '12 hours', '24 hours', '48 hours'].map((val) => (
             <TouchableOpacity
               key={val}
               style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#1f1f1f' }}

@@ -60,6 +60,23 @@ export default memo(function MessageBubble({ message: m, profile, onReply, onDel
   // Format time outside the render
   const timeStr = new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+  // Render System Messages (centered, no bubble)
+  if (m.attachment_type === 'system') {
+    const actorName = m.sender_id === profile?.id ? 'You' : (m.sender?.full_name || 'User');
+    // Capitalize the first letter of the content
+    const actionText = m.content ? m.content.charAt(0).toUpperCase() + m.content.slice(1) : '';
+    
+    return (
+      <View style={{ alignItems: 'center', marginVertical: 10, paddingHorizontal: 20 }}>
+        <View style={{ backgroundColor: 'rgba(255, 255, 255, 0.1)', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 }}>
+          <Text style={{ color: '#a1a1aa', fontSize: 12, textAlign: 'center', fontWeight: '500' }}>
+            {actorName} {actionText}
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={{ flexDirection: 'row', justifyContent: isMine ? 'flex-end' : 'flex-start', marginBottom: 16, paddingHorizontal: 12, alignItems: 'flex-end' }}>
       

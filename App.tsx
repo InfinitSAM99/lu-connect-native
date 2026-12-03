@@ -18,6 +18,7 @@ import OfflineBanner from './src/components/OfflineBanner';
 import Toast from 'react-native-toast-message';
 import { toastConfig } from './src/components/PremiumToast';
 import { navigationRef } from './src/navigation/navigationRef';
+import { startFeedEvents } from './src/lib/feedEvents';
 import { TopLoader } from './src/components/TopLoader';
 import { initPushNotifications } from './src/lib/notifications';
 import { supabase } from './src/lib/supabase';
@@ -201,6 +202,8 @@ export default function App() {
       setCheckingLock(false);
     })();
   }, []);
+
+  useEffect(() => { void startFeedEvents(); }, []);
 
   if (checkingLock) return <View style={{ flex: 1, backgroundColor: '#000' }} />;
   if (isAppLocked) return <AppLockScreen onUnlock={() => setIsAppLocked(false)} />;
